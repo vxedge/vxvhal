@@ -1,9 +1,9 @@
 # vxvhal
 
-An [Eclipse Kuksa](https://github.com/eclipse-kuksa) provider that serves Android Automotive's gRPC Vehicle
-HAL from [COVESA VSS](https://github.com/COVESA/vehicle_signal_specification) signals. It gives an AAOS guest in
-a vxedge virtual prototype trial the same vehicle-data path a production car has: Android's Vehicle HAL, backed
-by a gateway that speaks the vehicle network.
+A server for Android Automotive's gRPC Vehicle HAL, backed by
+[COVESA VSS](https://github.com/COVESA/vehicle_signal_specification) signals in an
+[Eclipse Kuksa](https://github.com/eclipse-kuksa) databroker. In Kuksa's terms it is a consumer: it reads signals
+and publishes none. It is part of vxedge, and is not an Eclipse Kuksa component.
 
 ```
 AAOS guest                         vxvhal                          Kuksa databroker
@@ -34,11 +34,25 @@ The default mapping (`mappings/default.yaml`) carries four properties: `PERF_VEH
 `PERF_ODOMETER` from `Vehicle.TraveledDistance`, and `GEAR_SELECTION` from
 `Vehicle.Powertrain.Transmission.SelectedGear`, an enum mapped through the row's `values` table.
 
+## Limits
+
+- No TLS, and no token for the databroker: it works only with a databroker that runs without authorization.
+- Its own gRPC port has no TLS or authentication, and listens on `0.0.0.0:9300` by default. Keep it on an isolated
+  network, or set `--listen`.
+- Every mapped path must exist in the databroker's VSS. The databroker refuses the whole subscription if one is
+  missing, so the property stream carries nothing and vxvhal retries every second. `GetValues` still answers for the
+  other properties.
+- Sample rates are not enforced, including for the three properties declared continuous.
+
 ## What it is not
 
 - Not a vendor Vehicle HAL, and not tested with CTS or VTS.
-- Run against one AAOS guest so far: Cuttlefish with AAOS 26Q2 (Android 17, API 37). Values reached CarService
-  both on request and over the property stream (`docs/aaos-cuttlefish.md`).
+- Run against one AAOS guest so far: Cuttlefish with AAOS 26Q2 (Android 17, API 37). Speed and
+  engine speed reached CarService on request, and speed over the property stream (`docs/aaos-cuttlefish.md`). Gear
+  was read on request in the
+  [vehicle gate](https://github.com/vxedge/vxperiments/tree/main/results/aaos-gate-2026-11-08). The odometer has not
+  been read in AAOS. Nothing was timed.
+- Not run against a databroker other than 0.7.1.
 - The mapping is hand-written. COVESA's AASIG binding and its `vspec2aaproperties` generator are the source of
   the pairs, but COVESA describes that mapping as needing an update, and it is one-way.
 

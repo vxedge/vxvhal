@@ -1,4 +1,4 @@
-//! vxvhal: an Eclipse Kuksa provider that serves Android Automotive's gRPC Vehicle HAL.
+//! vxvhal: a server for Android Automotive's gRPC Vehicle HAL, backed by an Eclipse Kuksa databroker.
 //!
 //! AAOS's `GRPCVehicleHardware` forwards every Vehicle HAL call to a gRPC `VehicleServer`. vxvhal
 //! is that server: it answers from the VSS signals in a Kuksa databroker, through a mapping table

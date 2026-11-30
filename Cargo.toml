@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.99"
 license = "Apache-2.0"
 repository = "https://github.com/vxedge/vxvhal"
-description = "An Eclipse Kuksa provider that serves Android Automotive's gRPC Vehicle HAL from VSS signals"
+description = "A server for Android Automotive's gRPC Vehicle HAL, backed by VSS signals in an Eclipse Kuksa databroker"
 publish = false
 
 [dependencies]
