@@ -13,7 +13,7 @@ VSS signals from a Kuksa databroker. No Android image is rebuilt.
 | AAOS | Cuttlefish `aosp_cf_x86_64_auto-userdebug`, build 16644040 from `aosp-android-latest-release`; in the guest: Android 17, API level 37 (AAOS 26Q2), `ro.build.id` `CP2A.260605.016` |
 | Host tools | `cuttlefish-base` 1.57.13, the build's own host package |
 | Launch | `launch_cvd --daemon --enable_vhal_proxy_server=true --start_webrtc=false --gpu_mode=guest_swiftshader --cpus=4 --memory_mb=6144` |
-| vxvhal | 0.1.0, `mappings/default.yaml`, serving `192.168.98.1:9300` |
+| vxvhal | 0.1.0 before its release, `mappings/default.yaml`, serving `192.168.98.1:9300` |
 | Databroker | Kuksa 0.7.1, the image `scripts/databroker.sh` pins |
 
 The guest's Vehicle HAL took its property configs from vxvhal: it refused subscriptions to properties vxvhal does

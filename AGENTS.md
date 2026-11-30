@@ -1,7 +1,7 @@
 # AGENTS.md — vxedge/vxvhal
 
-An Eclipse Kuksa provider that serves Android Automotive's gRPC Vehicle HAL (`VehicleServer`) from VSS
-signals. Rust: tonic 0.14 + tonic-prost, prost 0.14, edition 2024, `serde_yaml_ng`.
+A server for Android Automotive's gRPC Vehicle HAL (`VehicleServer`), backed by VSS signals in an Eclipse
+Kuksa databroker. In Kuksa's terms it is a consumer, not a provider. Rust: tonic 0.14 + tonic-prost, prost 0.14, edition 2024, `serde_yaml_ng`.
 
 ## Rules
 

@@ -8,6 +8,9 @@ All notable changes to this repo are documented here. Format follows
 
 ### Fixed
 
+- Texts call vxvhal a Vehicle HAL server and a Kuksa consumer, no longer an "Eclipse Kuksa provider", and drop the
+  comparison with a production car. The README lists the security, subscription and sample-rate limits and which
+  properties AAOS has read.
 - README: AOSP ships `GRPCVehicleHardware` since the `android14-release` branch, not since Android 16; vxvhal is
   built and tested against `android17-release`.
 

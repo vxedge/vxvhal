@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
-title: "vxvhal: an Eclipse Kuksa provider serving Android Automotive's gRPC Vehicle HAL from VSS signals"
+title: "vxvhal: a server for Android Automotive's gRPC Vehicle HAL, backed by VSS signals in an Eclipse Kuksa databroker"
 type: software
 authors:
   - family-names: "Djaafri"
@@ -22,5 +22,4 @@ keywords:
 abstract: >-
   vxvhal serves Android Automotive's gRPC Vehicle HAL (GRPCVehicleHardware's VehicleServer) from
   COVESA VSS signals in an Eclipse Kuksa databroker, through a mapping of VSS path to AAOS property
-  and unit. It gives an AAOS guest in a vxedge virtual prototype trial a production-shaped vehicle
-  data path. It is not a vendor Vehicle HAL.
+  and unit. It is read-only and is not a vendor Vehicle HAL.
