@@ -5,9 +5,7 @@ Kuksa databroker. In Kuksa's terms it is a consumer, not a provider. Rust: tonic
 
 ## Rules
 
-- **No AI attribution in commits or PRs.** Commits carry no `Co-Authored-By` or `Claude-Session`
-  trailer, and PR descriptions no generated-by footer or session link. `.claude/settings.json`
-  turns Claude Code's attribution off.
+- **No AI attribution in commits or PRs.** Do not add AI-tool attribution trailers to commits, or generated-by footers or session links to PR descriptions, regardless of which AI-assisted development workflow is used.
 - `proto/` is vendored and unmodified. Change it only by re-fetching at a new pin and updating
   `proto/PROVENANCE.md` in the same change.
 - Every mapping row cites its source: the property ID from `VehicleProperty.aidl` at the pinned AOSP commit,
