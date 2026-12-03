@@ -7,10 +7,11 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
+# Keep the exception if the crate enters the evaluated graph; don't fail CI when it does not.
+unused-ignored-advisory = "allow"
 ignore = [
     # unsafe-libyaml is unmaintained upstream: an informational advisory, not a vulnerability.
-    # It is reached only through serde_yaml_ng 0.10, the YAML parser vxedge uses too, and the
-    # same entry is in vxedge's deny.toml. Delete it when serde_yaml_ng moves off unsafe-libyaml.
+    # It is reached only through serde_yaml_ng 0.10, the YAML parser vxvhal uses.
     "RUSTSEC-2024-0449",
 ]
 
