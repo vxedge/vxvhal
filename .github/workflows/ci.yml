@@ -18,14 +18,38 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build
         run: cargo build --all-targets
-      - name: Start the Kuksa databroker
-        run: echo "VXVHAL_TEST_DATABROKER=$(scripts/databroker.sh)" >> "$GITHUB_ENV"
-      - name: Test (unit, and against the databroker)
-        run: cargo test
+      - name: Run unit tests
+        run: cargo test --locked --lib
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
       - name: Format
         run: cargo fmt --check
+
+  databroker:
+    name: Databroker ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: "0.7.1"
+            image: ghcr.io/eclipse-kuksa/kuksa-databroker@sha256:529d8c6d3cc223362667672978bcb8f92c4d356b25aedd336e7a2e004d7279bd
+          - version: "0.7.2"
+            image: ghcr.io/eclipse-kuksa/kuksa-databroker@sha256:27a134f15e3caf79156c72434123babb26e9b80bd5423434c85061d074f74658
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - name: Install protoc
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
+      - uses: Swatinem/rust-cache@v2
+      - name: Run live integration test
+        env:
+          VXVHAL_TEST_DATABROKER_IMAGE: ${{ matrix.image }}
+        run: |
+          trap 'scripts/databroker.sh stop' EXIT
+          endpoint=$(scripts/databroker.sh)
+          test -n "$endpoint"
+          VXVHAL_TEST_DATABROKER="$endpoint" cargo test --locked --test databroker
 
   deny:
     runs-on: ubuntu-latest

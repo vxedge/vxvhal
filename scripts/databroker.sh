@@ -5,7 +5,7 @@
 #   ./scripts/databroker.sh stop     stop and remove
 set -euo pipefail
 
-image=ghcr.io/eclipse-kuksa/kuksa-databroker@sha256:529d8c6d3cc223362667672978bcb8f92c4d356b25aedd336e7a2e004d7279bd
+image=${VXVHAL_TEST_DATABROKER_IMAGE:-ghcr.io/eclipse-kuksa/kuksa-databroker@sha256:529d8c6d3cc223362667672978bcb8f92c4d356b25aedd336e7a2e004d7279bd}
 name=vxvhal-test-databroker
 port=${VXVHAL_TEST_PORT:-55556}
 
@@ -18,7 +18,11 @@ if ! podman container exists "$name"; then
 fi
 # Wait until it accepts connections, so a test can connect at once.
 for _ in $(seq 60); do
-    (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null && break
+    if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+        echo "http://127.0.0.1:$port"
+        exit 0
+    fi
     sleep 0.5
 done
-echo "http://127.0.0.1:$port"
+echo "Databroker did not become ready on port $port" >&2
+exit 1
