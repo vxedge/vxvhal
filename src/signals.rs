@@ -1,6 +1,6 @@
 //! The Kuksa side: current values on demand, and a stream of AAOS property updates.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -61,7 +61,7 @@ impl Signals {
     }
 
     /// The current value of `property`, read from the databroker now. `Ok(None)` when the
-    /// signal has no value yet or one that does not convert.
+    /// signal is absent, has no value yet, or has a value that does not convert.
     pub async fn get(
         &self,
         property: &Property,
@@ -71,7 +71,11 @@ impl Signals {
                 signal: Some(kuksa::signal_id::Signal::Path(property.vss.clone())),
             }],
         };
-        let response = self.client.clone().get_values(request).await?.into_inner();
+        let response = match self.client.clone().get_values(request).await {
+            Ok(response) => response.into_inner(),
+            Err(status) if status.code() == tonic::Code::NotFound => return Ok(None),
+            Err(status) => return Err(status.into()),
+        };
         Ok(response
             .data_points
             .first()
@@ -89,8 +93,20 @@ impl Signals {
 
     /// Follows the databroker until the process ends, resubscribing after any failure.
     pub async fn run(self) {
-        let paths: Vec<String> = self.by_path.keys().cloned().collect();
+        let mut missing = HashSet::new();
         loop {
+            let paths = match self.available_paths(&mut missing).await {
+                Ok(paths) if !paths.is_empty() => paths,
+                Ok(_) => {
+                    tokio::time::sleep(RESUBSCRIBE_AFTER).await;
+                    continue;
+                }
+                Err(status) => {
+                    tracing::warn!(%status, "cannot check databroker metadata");
+                    tokio::time::sleep(RESUBSCRIBE_AFTER).await;
+                    continue;
+                }
+            };
             let request = kuksa::SubscribeRequest {
                 signal_paths: paths.clone(),
                 buffer_size: 0,
@@ -120,6 +136,38 @@ impl Signals {
             }
             tokio::time::sleep(RESUBSCRIBE_AFTER).await;
         }
+    }
+
+    async fn available_paths<'a>(
+        &'a self,
+        missing: &mut HashSet<&'a str>,
+    ) -> Result<Vec<String>, tonic::Status> {
+        let mut client = self.client.clone();
+        let mut paths = Vec::new();
+        for path in self.by_path.keys() {
+            let response = client
+                .list_metadata(kuksa::ListMetadataRequest {
+                    root: path.clone(),
+                    filter: String::new(),
+                })
+                .await;
+            let exists = match response {
+                Ok(response) => response
+                    .into_inner()
+                    .metadata
+                    .iter()
+                    .any(|m| m.path == *path),
+                Err(status) if status.code() == tonic::Code::NotFound => false,
+                Err(status) => return Err(status),
+            };
+            if exists {
+                missing.remove(path.as_str());
+                paths.push(path.clone());
+            } else if missing.insert(path.as_str()) {
+                tracing::warn!(%path, "mapped VSS path is absent from the databroker");
+            }
+        }
+        Ok(paths)
     }
 
     fn publish(&self, update: kuksa::SubscribeResponse) {

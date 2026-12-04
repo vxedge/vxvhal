@@ -39,9 +39,9 @@ The default mapping (`mappings/default.yaml`) carries four properties: `PERF_VEH
 - No TLS, and no token for the databroker: it works only with a databroker that runs without authorization.
 - Its own gRPC port has no TLS or authentication, and listens on `0.0.0.0:9300` by default. Keep it on an isolated
   network, or set `--listen`.
-- Every mapped path must exist in the databroker's VSS. The databroker refuses the whole subscription if one is
-  missing, so the property stream carries nothing and vxvhal retries every second. `GetValues` still answers for the
-  other properties.
+- Missing VSS paths are logged and omitted from the subscription. Reads of those properties
+  return `NOT_AVAILABLE`, and available properties continue streaming. Paths are checked again
+  whenever vxvhal resubscribes.
 - Sample rates are not enforced, including for the three properties declared continuous.
 
 ## What it is not
