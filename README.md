@@ -29,12 +29,13 @@ sends them.
 | `SetValues` | Forwards writable mappings through Databroker `Actuate`; read-only mappings return `ACCESS_DENIED` |
 | Supported-value calls | Not used: no mapped property declares supported-value info |
 
-The default mapping (`mappings/default.yaml`) carries four properties: `PERF_VEHICLE_SPEED` from
+The default mapping (`mappings/default.yaml`) carries five properties: `PERF_VEHICLE_SPEED` from
 `Vehicle.Speed` (km/h to m/s), `ENGINE_RPM` from `Vehicle.Powertrain.CombustionEngine.Speed`, and
 `PERF_ODOMETER` from `Vehicle.TraveledDistance`, and `GEAR_SELECTION` from
-`Vehicle.Powertrain.Transmission.SelectedGear`, an enum mapped through the row's `values` table.
+`Vehicle.Powertrain.Transmission.SelectedGear`, an enum mapped through the row's `values` table, and
+`HVAC_TEMPERATURE_SET` from the driver's VSS HVAC temperature actuator.
 
-Actuation development targets Databroker 0.7.2. All shipped mappings are read-only. A writable mapping uses `access: read_write` and must
+Actuation development targets Databroker 0.7.2. The default mapping includes a single-seat HVAC temperature demo with a 16–28 °C range and 1 °C steps. The range and seat coverage describe the demo and must be adapted to the vehicle. A writable mapping uses `access: read_write` and must
 refer to a VSS actuator served by a provider. For numeric mappings, the write uses
 `(AAOS value - offset) / scale`. Enum mappings reverse the `values` table, which must be
 one-to-one. Set `write_type` when the actuator's scalar type differs from the AAOS type.
