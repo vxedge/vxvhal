@@ -34,12 +34,43 @@ published to Kuksa, `dumpsys car_service --hal` showed `event count:2` with the 
 `PERF_VEHICLE_SPEED(0x11600207)` `AVAILABLE` 25.0 m/s: both updates reached CarService over the stream, not
 through `GetValues`. This boot was launched from a fresh `cvd reset`, with the same build and flags.
 
-## Limits
+### Limits of the 2026-11-06 run
 
 - One host, one guest. `GetValues` and the property stream both reached CarService; `SetValues` is refused by
   design in 0.1.
 - vxvhal serves the guest's Ethernet path only. The vsock address `run_cvd` also passes is logged and not served.
 - The Cuttlefish network here is Cuttlefish's own bridge (`cvd-ebr`), not a vxedge slice.
+
+## HVAC write, 2026-12-06
+
+An AAOS guest set the driver-seat HVAC temperature through CarService, vxvhal and Databroker. A test provider
+received the actuation and published the same value back as the current signal value.
+
+| Item | Value |
+|---|---|
+| AAOS | Cuttlefish `aosp_cf_x86_64_auto-userdebug`, Android 17 (AAOS 26Q2), build `CP2A.260605.016`, build number `16644040` |
+| Experiment | Local `hvac-write` package, run with vxedge 0.35.1; AAOS and the gateway connected through a vxedge slice |
+| vxvhal | Container image built from commit `8384cd8`, with the driver HVAC example mapping |
+| Databroker | Kuksa 0.7.2, image `ghcr.io/eclipse-kuksa/kuksa-databroker@sha256:27a134f15e3caf79156c72434123babb26e9b80bd5423434c85061d074f74658` |
+| Provider | Test-only provider registered for `Vehicle.Cabin.HVAC.Station.Row1.Driver.Temperature`; it echoes actuation as the current value |
+
+CarService exposed `HVAC_TEMPERATURE_SET` (`0x15600503`) as read/write for `ROW_1_LEFT` (`0x1`), with a
+16–28 °C range. The following command succeeded:
+
+```sh
+adb shell cmd car_service set-property-value HVAC_TEMPERATURE_SET 0x1 22.0
+```
+
+The provider logged an actuation of `22.0`. After it published that value, the guest read it back:
+
+```text
+$ adb shell cmd car_service get-property-value HVAC_TEMPERATURE_SET 0x1
+HalPropValue{Property ID: HVAC_TEMPERATURE_SET(0x15600503), Area ID: ROW_1_LEFT(0x1), ... SystemStatus: AVAILABLE(0x0), ... Value: 22.0 CELSIUS}
+```
+
+This checks one write and readback on one host and guest with a simulated provider. It does not validate other
+properties, a physical HVAC actuator, failure handling, security configuration, or production readiness. The
+provider's echo confirms the signal path; it does not model real actuator behavior.
 
 ## Host notes
 
