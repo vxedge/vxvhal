@@ -79,6 +79,13 @@ pub struct Property {
     /// The property's `configArray`, such as the supported gears of `GEAR_SELECTION`.
     #[serde(default)]
     pub config_array: Vec<i32>,
+    /// Optional floating-point range and step in AAOS units.
+    #[serde(default)]
+    pub min_float: Option<f32>,
+    #[serde(default)]
+    pub max_float: Option<f32>,
+    #[serde(default)]
+    pub float_step: Option<f32>,
 }
 
 fn one() -> f64 {
@@ -104,6 +111,8 @@ pub enum MappingError {
         "mapping row {name}: a continuous property needs 0 < min_sample_rate <= max_sample_rate"
     )]
     SampleRate { name: String },
+    #[error("mapping row {name}: invalid float range or step")]
+    FloatRange { name: String },
     #[error("mapping row {name}: writable conversion must be finite and reversible")]
     WriteConversion { name: String },
 }
@@ -135,6 +144,22 @@ impl Mapping {
                     prop: p.prop,
                     area: p.area,
                 });
+            }
+            match (p.min_float, p.max_float, p.float_step) {
+                (None, None, None) => {}
+                (Some(min), Some(max), Some(step))
+                    if p.value_type == ValueType::Float
+                        && min.is_finite()
+                        && max.is_finite()
+                        && step.is_finite()
+                        && min < max
+                        && step > 0.0
+                        && (((max - min) / step).round() - (max - min) / step).abs() < 1e-4 => {}
+                _ => {
+                    return Err(MappingError::FloatRange {
+                        name: p.name.clone(),
+                    });
+                }
             }
             if p.access == Access::ReadWrite {
                 let reversible = if p.values.is_empty() {
@@ -188,6 +213,8 @@ impl Property {
             area_configs: vec![vhal::VehicleAreaConfig {
                 area_id: self.area,
                 access: access as i32,
+                min_float_value: self.min_float.unwrap_or_default(),
+                max_float_value: self.max_float.unwrap_or_default(),
                 ..Default::default()
             }],
             config_array: self.config_array.clone(),
@@ -212,6 +239,16 @@ impl Property {
             (ValueType::Int32, [], [v], []) => WriteNumber::Integer(i64::from(*v)),
             (ValueType::Int64, [], [], [v]) => WriteNumber::Integer(*v),
             _ => return None,
+        };
+
+        let number = match (number, self.min_float, self.max_float, self.float_step) {
+            (WriteNumber::Float(value), Some(min), Some(max), Some(step)) => {
+                let min = f64::from(min);
+                let max = f64::from(max);
+                let step = f64::from(step);
+                WriteNumber::Float((min + ((value - min) / step).round() * step).clamp(min, max))
+            }
+            (value, _, _, _) => value,
         };
 
         let vss = if !self.values.is_empty() {
@@ -396,11 +433,13 @@ mod tests {
         value.int32_values.clear();
         value.float_values[0] = f32::NAN;
         assert_eq!(property.to_actuation(&value), None);
-        assert!(
+        assert_eq!(
             default_mapping()
                 .properties
                 .iter()
-                .all(|p| p.access == Access::Read)
+                .filter(|p| p.access == Access::ReadWrite)
+                .count(),
+            1
         );
     }
 
@@ -453,6 +492,39 @@ mod tests {
         value.int64_values[0] = 3;
         property.scale = 2.0;
         assert_eq!(property.to_actuation(&value), None);
+    }
+
+    #[test]
+    fn hvac_demo_rounds_and_bounds_temperature() {
+        let mapping = default_mapping();
+        let hvac = mapping
+            .properties
+            .iter()
+            .find(|p| p.name == "HVAC_TEMPERATURE_SET")
+            .unwrap();
+        let mut value = vhal::VehiclePropValue::default();
+        for (requested, expected) in [(22.4, 22.0), (22.7, 23.0), (8.0, 16.0), (32.0, 28.0)] {
+            value.float_values = vec![requested];
+            assert_eq!(hvac.to_actuation(&value), Some(TypedValue::Float(expected)));
+        }
+    }
+
+    #[test]
+    fn float_range_requires_finite_valid_bounds_and_step() {
+        for range in [
+            "min_float: 16",
+            "min_float: 16, max_float: 28, float_step: 0",
+            "min_float: .nan, max_float: 28, float_step: 1",
+            "min_float: 16, max_float: 28, float_step: 5",
+        ] {
+            let text = format!(
+                "properties:\n  - {{name: Fixture, prop: 1, vss: Vehicle.Fixture, type: float, change_mode: on_change, {range}}}"
+            );
+            assert!(matches!(
+                Mapping::parse(&text),
+                Err(MappingError::FloatRange { .. })
+            ));
+        }
     }
 
     #[test]

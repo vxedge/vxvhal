@@ -177,7 +177,7 @@ async fn set_values_reports_an_unserved_actuator() {
     };
     const FIXTURE_PROP: i32 = 1;
     let mapping = Mapping::parse(
-        "properties:\n  - {name: ActuationFixture, prop: 1, vss: Vehicle.Cabin.HVAC.Station.Row1.Driver.Temperature, type: float, access: read_write, change_mode: on_change}",
+        "properties:\n  - {name: ActuationFixture, prop: 1, vss: Vehicle.Cabin.HVAC.Station.Row1.Passenger.Temperature, type: float, access: read_write, change_mode: on_change}",
     )
     .unwrap();
     let signals = Signals::new(&addr, &mapping.properties).unwrap();
@@ -204,4 +204,202 @@ async fn set_values_reports_an_unserved_actuator() {
             (2, vhal::StatusCode::NotAvailable as i32)
         ]
     );
+}
+
+#[tokio::test]
+async fn hvac_write_reaches_provider_and_returns_on_property_stream() {
+    let Some(addr) = databroker() else {
+        eprintln!("skipped: set VXVHAL_TEST_DATABROKER (scripts/databroker.sh)");
+        return;
+    };
+    const HVAC: i32 = 0x1560_0503;
+    const DRIVER: i32 = 1;
+    const PATH: &str = "Vehicle.Cabin.HVAC.Station.Row1.Driver.Temperature";
+
+    let mapping = Mapping::parse(include_str!("../mappings/default.yaml")).unwrap();
+    let property = mapping.properties.iter().find(|p| p.prop == HVAC).unwrap();
+    let config = property.config();
+    assert_eq!(config.access, vhal::VehiclePropertyAccess::ReadWrite as i32);
+    assert_eq!(config.area_configs[0].area_id, DRIVER);
+    assert_eq!(config.area_configs[0].min_float_value, 16.0);
+    assert_eq!(config.area_configs[0].max_float_value, 28.0);
+    assert_eq!(config.config_array, [160, 280, 10, 608, 824, 18]);
+
+    let signals = Signals::new(&addr, &mapping.properties).unwrap();
+    let subscriber = tokio::spawn(signals.clone().run());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let local = listener.local_addr().unwrap();
+    let server = tokio::spawn(
+        Server::builder()
+            .add_service(VehicleServerServer::new(Vhal::new(
+                mapping.index(),
+                signals,
+            )))
+            .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
+    );
+    let mut vhal = VehicleServerClient::connect(format!("http://{local}"))
+        .await
+        .unwrap();
+    let mut updates = vhal
+        .start_property_values_stream(())
+        .await
+        .unwrap()
+        .into_inner();
+
+    let mut unavailable = get(HVAC);
+    let unavailable_value = unavailable.requests[0].value.as_mut().unwrap();
+    unavailable_value.area_id = DRIVER;
+    unavailable_value.float_values = vec![22.0];
+    let unavailable_result = vhal.set_values(unavailable).await.unwrap().into_inner();
+    assert_eq!(
+        unavailable_result.results[0].status,
+        vhal::StatusCode::NotAvailable as i32
+    );
+
+    let mut provider = ValClient::connect(addr).await.unwrap();
+    let metadata = provider
+        .list_metadata(kuksa::ListMetadataRequest {
+            root: PATH.into(),
+            filter: String::new(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let signal_id = metadata
+        .metadata
+        .iter()
+        .find(|item| item.path == PATH)
+        .unwrap()
+        .id;
+
+    let (sender, receiver) = tokio::sync::mpsc::channel(4);
+    sender
+        .send(kuksa::OpenProviderStreamRequest {
+            action: Some(
+                kuksa::open_provider_stream_request::Action::ProvideActuationRequest(
+                    kuksa::ProvideActuationRequest {
+                        actuator_identifiers: vec![kuksa::SignalId {
+                            signal: Some(kuksa::signal_id::Signal::Path(PATH.into())),
+                        }],
+                    },
+                ),
+            ),
+        })
+        .await
+        .unwrap();
+    let mut provider_stream = provider
+        .open_provider_stream(tokio_stream::wrappers::ReceiverStream::new(receiver))
+        .await
+        .unwrap()
+        .into_inner();
+    let ack = tokio::time::timeout(Duration::from_secs(5), provider_stream.message())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        ack.action,
+        Some(kuksa::open_provider_stream_response::Action::ProvideActuationResponse(_))
+    ));
+
+    let mut request = get(HVAC);
+    let value = request.requests[0].value.as_mut().unwrap();
+    value.area_id = DRIVER;
+    value.float_values = vec![22.4];
+    let result = vhal.set_values(request).await.unwrap().into_inner();
+    assert_eq!(result.results[0].status, vhal::StatusCode::Ok as i32);
+
+    let message = tokio::time::timeout(Duration::from_secs(5), provider_stream.message())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let Some(kuksa::open_provider_stream_response::Action::BatchActuateStreamRequest(batch)) =
+        message.action
+    else {
+        panic!("expected actuation request");
+    };
+    let request = &batch.actuate_requests[0];
+    assert_eq!(
+        request.value.as_ref().unwrap().typed_value,
+        Some(kuksa::value::TypedValue::Float(22.0))
+    );
+    let mut signal_intervals = std::collections::HashMap::new();
+    signal_intervals.insert(signal_id, kuksa::SampleInterval::default());
+    sender
+        .send(kuksa::OpenProviderStreamRequest {
+            action: Some(
+                kuksa::open_provider_stream_request::Action::ProvideSignalRequest(
+                    kuksa::ProvideSignalRequest {
+                        signals_sample_intervals: signal_intervals,
+                    },
+                ),
+            ),
+        })
+        .await
+        .unwrap();
+    let signal_ack = tokio::time::timeout(Duration::from_secs(5), provider_stream.message())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(
+            signal_ack.action,
+            Some(kuksa::open_provider_stream_response::Action::ProvideSignalResponse(_))
+        ),
+        "{signal_ack:?}"
+    );
+    let mut data_points = std::collections::HashMap::new();
+    data_points.insert(
+        signal_id,
+        kuksa::Datapoint {
+            timestamp: None,
+            value: request.value.clone(),
+        },
+    );
+    let batch = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            sender
+                .send(kuksa::OpenProviderStreamRequest {
+                    action: Some(
+                        kuksa::open_provider_stream_request::Action::PublishValuesRequest(
+                            kuksa::PublishValuesRequest {
+                                request_id: 7,
+                                data_points: data_points.clone(),
+                            },
+                        ),
+                    ),
+                })
+                .await
+                .unwrap();
+            if let Ok(Some(Ok(batch))) =
+                tokio::time::timeout(Duration::from_millis(200), updates.next()).await
+                && batch
+                    .values
+                    .iter()
+                    .any(|value| value.prop == HVAC && value.float_values == [22.0])
+            {
+                break batch;
+            }
+        }
+    })
+    .await
+    .expect("provider value did not reach VHAL stream");
+    let value = batch
+        .values
+        .iter()
+        .find(|value| value.prop == HVAC)
+        .unwrap();
+    assert_eq!(value.area_id, DRIVER);
+    let mut read = get(HVAC);
+    read.requests[0].value.as_mut().unwrap().area_id = DRIVER;
+    let readback = vhal.get_values(read).await.unwrap().into_inner();
+    assert_eq!(readback.results[0].status, vhal::StatusCode::Ok as i32);
+    assert_eq!(
+        readback.results[0].value.as_ref().unwrap().float_values,
+        [22.0]
+    );
+    subscriber.abort();
+    server.abort();
 }
