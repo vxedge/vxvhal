@@ -8,13 +8,13 @@ use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::{Stream, StreamExt};
 use tonic::{Request, Response, Status};
 
-use crate::mapping::Property;
+use crate::mapping::{Access, Property};
 use crate::pb::vhal::{self, vehicle_server_server::VehicleServer};
 use crate::signals::Signals;
 
 type Stream_<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send + 'static>>;
 
-/// The service: a read-only Vehicle HAL backed by [`Signals`].
+/// The Vehicle HAL service backed by [`Signals`].
 pub struct Vhal {
     properties: Arc<HashMap<(i32, i32), Property>>,
     signals: Signals,
@@ -34,6 +34,37 @@ impl Vhal {
 
     fn property(&self, prop: i32, area: i32) -> Option<&Property> {
         self.properties.get(&(prop, area))
+    }
+
+    async fn set_value(&self, value: Option<vhal::VehiclePropValue>) -> vhal::StatusCode {
+        let Some(value) = value else {
+            return vhal::StatusCode::InvalidArg;
+        };
+        let Some(property) = self.property(value.prop, value.area_id) else {
+            return vhal::StatusCode::InvalidArg;
+        };
+        if property.access != Access::ReadWrite {
+            return vhal::StatusCode::AccessDenied;
+        }
+        let Some(converted) = property.to_actuation(&value) else {
+            return vhal::StatusCode::InvalidArg;
+        };
+        match self.signals.actuate(property, converted).await {
+            Ok(()) => vhal::StatusCode::Ok,
+            Err(error) => {
+                tracing::warn!(%error, property = %property.name, "actuation request failed");
+                actuation_status(error.code())
+            }
+        }
+    }
+}
+
+fn actuation_status(code: tonic::Code) -> vhal::StatusCode {
+    match code {
+        tonic::Code::Unavailable => vhal::StatusCode::NotAvailable,
+        tonic::Code::InvalidArgument | tonic::Code::NotFound => vhal::StatusCode::InvalidArg,
+        tonic::Code::PermissionDenied => vhal::StatusCode::AccessDenied,
+        _ => vhal::StatusCode::InternalError,
     }
 }
 
@@ -62,24 +93,14 @@ impl VehicleServer for Vhal {
         &self,
         request: Request<vhal::VehiclePropValueRequests>,
     ) -> Result<Response<vhal::SetValueResults>, Status> {
-        // Read-only in 0.1: a mapped property refuses writes, an unmapped one is invalid.
-        let results = request
-            .into_inner()
-            .requests
-            .into_iter()
-            .map(|r| {
-                let code = match r.value {
-                    Some(v) if self.property(v.prop, v.area_id).is_some() => {
-                        vhal::StatusCode::AccessDenied
-                    }
-                    _ => vhal::StatusCode::InvalidArg,
-                };
-                vhal::SetValueResult {
-                    request_id: r.request_id,
-                    status: code as i32,
-                }
-            })
-            .collect();
+        let requests = request.into_inner().requests;
+        let mut results = Vec::with_capacity(requests.len());
+        for request in requests {
+            results.push(vhal::SetValueResult {
+                request_id: request.request_id,
+                status: self.set_value(request.value).await as i32,
+            });
+        }
         Ok(Response::new(vhal::SetValueResults { results }))
     }
 
@@ -247,5 +268,25 @@ fn result(
         request_id,
         status: code as i32,
         value,
+    }
+}
+
+#[cfg(test)]
+mod actuation_tests {
+    use super::{actuation_status, vhal::StatusCode};
+    use tonic::Code;
+
+    #[test]
+    fn databroker_errors_map_to_vhal_statuses() {
+        for (grpc, vhal) in [
+            (Code::Unavailable, StatusCode::NotAvailable),
+            (Code::InvalidArgument, StatusCode::InvalidArg),
+            (Code::NotFound, StatusCode::InvalidArg),
+            (Code::PermissionDenied, StatusCode::AccessDenied),
+            (Code::DeadlineExceeded, StatusCode::InternalError),
+            (Code::Unauthenticated, StatusCode::InternalError),
+        ] {
+            assert_eq!(actuation_status(grpc), vhal);
+        }
     }
 }

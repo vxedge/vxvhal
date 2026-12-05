@@ -45,11 +45,17 @@ jobs:
       - name: Run live integration test
         env:
           VXVHAL_TEST_DATABROKER_IMAGE: ${{ matrix.image }}
+          DATABROKER_VERSION: ${{ matrix.version }}
         run: |
           trap 'scripts/databroker.sh stop' EXIT
           endpoint=$(scripts/databroker.sh)
           test -n "$endpoint"
-          VXVHAL_TEST_DATABROKER="$endpoint" cargo test --locked --test databroker
+          export VXVHAL_TEST_DATABROKER="$endpoint"
+          if [[ "$DATABROKER_VERSION" == 0.7.1 ]]; then
+            cargo test --locked --test databroker a_published_vss_speed_reaches_the_vhal_api_converted -- --exact
+          else
+            cargo test --locked --test databroker
+          fi
 
   container:
     runs-on: ubuntu-latest

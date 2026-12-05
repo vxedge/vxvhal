@@ -17,22 +17,32 @@ call to a `VehicleServer` on another machine or VM. vxvhal is that server, built
 through a mapping table (VSS path to AAOS property ID, area and unit), and streams updates as the databroker
 sends them.
 
-## Status: 0.1, read path
+## Status
 
-| Call | 0.1 |
+| Call | Behavior |
 |---|---|
-| `GetAllPropertyConfig` | Every mapped property, read-only |
+| `GetAllPropertyConfig` | Every mapped property, with access from its mapping |
 | `GetValues` | Reads the databroker now and converts; `NOT_AVAILABLE` until the signal has a value |
 | `StartPropertyValuesStream` | Every update from the databroker, converted, with timestamps that only move forward |
 | `Subscribe`, `Unsubscribe`, `UpdateSampleRate` | Accepted and recorded; updates are pushed as they arrive, the rate is not enforced |
 | `CheckHealth` | `OK` when the databroker answers |
-| `SetValues` | `ACCESS_DENIED`: writes to actuators (Kuksa `Actuate`) come in 0.2 |
+| `SetValues` | Forwards writable mappings through Databroker `Actuate`; read-only mappings return `ACCESS_DENIED` |
 | Supported-value calls | Not used: no mapped property declares supported-value info |
 
 The default mapping (`mappings/default.yaml`) carries four properties: `PERF_VEHICLE_SPEED` from
 `Vehicle.Speed` (km/h to m/s), `ENGINE_RPM` from `Vehicle.Powertrain.CombustionEngine.Speed`, and
 `PERF_ODOMETER` from `Vehicle.TraveledDistance`, and `GEAR_SELECTION` from
 `Vehicle.Powertrain.Transmission.SelectedGear`, an enum mapped through the row's `values` table.
+
+Actuation development targets Databroker 0.7.2. All shipped mappings are read-only. A writable mapping uses `access: read_write` and must
+refer to a VSS actuator served by a provider. For numeric mappings, the write uses
+`(AAOS value - offset) / scale`. Enum mappings reverse the `values` table, which must be
+one-to-one. Set `write_type` when the actuator's scalar type differs from the AAOS type.
+The `type` and `write_type` fields accept `float`, `int32`, or `int64` for their respective type settings.
+
+`SetValues` reports whether Databroker accepted the request. When no provider serves the
+actuator, it returns `NOT_AVAILABLE`. The property stream reflects values the provider
+publishes.
 
 ## Limits
 
