@@ -1,11 +1,13 @@
 //! The Kuksa side: current values on demand, and a stream of AAOS property updates.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::broadcast;
-use tonic::transport::{Channel, Endpoint};
+use tonic::Request;
+use tonic::transport::{Certificate, Channel, ClientTlsConfig, Endpoint};
 
 use crate::mapping::Property;
 use crate::pb::kuksa::{self, val_client::ValClient};
@@ -18,6 +20,7 @@ const RESUBSCRIBE_AFTER: Duration = Duration::from_secs(1);
 #[derive(Clone)]
 pub struct Signals {
     client: ValClient<Channel>,
+    token_file: Option<PathBuf>,
     by_path: Arc<HashMap<String, Vec<Property>>>,
     updates: broadcast::Sender<vhal::VehiclePropValues>,
     /// The last timestamp sent per (prop, area). Android's proxy drops a value whose timestamp
@@ -30,6 +33,10 @@ pub struct Signals {
 pub enum SignalError {
     #[error("invalid databroker address {0}")]
     Address(String),
+    #[error("Databroker CA and token options require an https:// endpoint")]
+    InsecureCredentials,
+    #[error("cannot configure Databroker TLS: {0}")]
+    Tls(#[from] tonic::transport::Error),
     #[error("databroker call failed: {0}")]
     Call(#[from] tonic::Status),
 }
@@ -38,10 +45,34 @@ impl Signals {
     /// Connects lazily: vxvhal serves (reporting values not available) while the databroker is
     /// still starting, and picks it up when it answers.
     pub fn new(databroker: &str, properties: &[Property]) -> Result<Self, SignalError> {
-        let channel = Endpoint::from_shared(databroker.to_string())
+        Self::with_credentials(databroker, properties, None, None)
+    }
+
+    /// Configure upstream TLS and a rotating bearer token file.
+    pub fn with_credentials(
+        databroker: &str,
+        properties: &[Property],
+        ca_pem: Option<Vec<u8>>,
+        token_file: Option<PathBuf>,
+    ) -> Result<Self, SignalError> {
+        let mut endpoint = Endpoint::from_shared(databroker.to_string())
             .map_err(|_| SignalError::Address(databroker.to_string()))?
-            .connect_timeout(Duration::from_secs(2))
-            .connect_lazy();
+            .connect_timeout(Duration::from_secs(2));
+        match endpoint.uri().scheme_str() {
+            Some("https") => {
+                let tls = match ca_pem {
+                    Some(pem) => ClientTlsConfig::new().ca_certificate(Certificate::from_pem(pem)),
+                    None => ClientTlsConfig::new().with_webpki_roots(),
+                };
+                endpoint = endpoint.tls_config(tls)?;
+            }
+            Some("http") if ca_pem.is_some() || token_file.is_some() => {
+                return Err(SignalError::InsecureCredentials);
+            }
+            Some("http") => {}
+            _ => return Err(SignalError::Address(databroker.to_string())),
+        }
+        let channel = endpoint.connect_lazy();
         let mut by_path: HashMap<String, Vec<Property>> = HashMap::new();
         for p in properties {
             by_path.entry(p.vss.clone()).or_default().push(p.clone());
@@ -49,10 +80,34 @@ impl Signals {
         let (updates, _) = broadcast::channel(1024);
         Ok(Self {
             client: ValClient::new(channel),
+            token_file,
             by_path: Arc::new(by_path),
             updates,
             last_ts: Arc::new(Mutex::new(HashMap::new())),
         })
+    }
+
+    async fn request<T>(&self, message: T) -> Result<Request<T>, tonic::Status> {
+        let mut request = Request::new(message);
+        if let Some(path) = &self.token_file {
+            let token = tokio::fs::read_to_string(path).await.map_err(|error| {
+                tonic::Status::unauthenticated(format!(
+                    "cannot read Databroker token file: {error}"
+                ))
+            })?;
+            let token = token.trim();
+            if token.is_empty() || token.bytes().any(|byte| byte.is_ascii_whitespace()) {
+                return Err(tonic::Status::unauthenticated(
+                    "invalid Databroker token file",
+                ));
+            }
+            let mut value: tonic::metadata::MetadataValue<_> = format!("Bearer {token}")
+                .parse()
+                .map_err(|_| tonic::Status::unauthenticated("invalid Databroker token file"))?;
+            value.set_sensitive(true);
+            request.metadata_mut().insert("authorization", value);
+        }
+        Ok(request)
     }
 
     /// Updates for every mapped property, as they arrive from the databroker.
@@ -71,7 +126,12 @@ impl Signals {
                 signal: Some(kuksa::signal_id::Signal::Path(property.vss.clone())),
             }],
         };
-        let response = match self.client.clone().get_values(request).await {
+        let response = match self
+            .client
+            .clone()
+            .get_values(self.request(request).await?)
+            .await
+        {
             Ok(response) => response.into_inner(),
             Err(status) if status.code() == tonic::Code::NotFound => return Ok(None),
             Err(status) => return Err(status.into()),
@@ -84,11 +144,10 @@ impl Signals {
 
     /// Whether the databroker answers.
     pub async fn healthy(&self) -> bool {
-        self.client
-            .clone()
-            .get_server_info(kuksa::GetServerInfoRequest {})
-            .await
-            .is_ok()
+        let Ok(request) = self.request(kuksa::GetServerInfoRequest {}).await else {
+            return false;
+        };
+        self.client.clone().get_server_info(request).await.is_ok()
     }
 
     /// Follows the databroker until the process ends, resubscribing after any failure.
@@ -112,7 +171,13 @@ impl Signals {
                 buffer_size: 0,
                 filter: None,
             };
-            match self.client.clone().subscribe(request).await {
+            let subscription = async {
+                self.client
+                    .clone()
+                    .subscribe(self.request(request).await?)
+                    .await
+            };
+            match subscription.await {
                 Ok(response) => {
                     tracing::info!(signals = paths.len(), "subscribed to the databroker");
                     let mut stream = response.into_inner();
@@ -146,10 +211,13 @@ impl Signals {
         let mut paths = Vec::new();
         for path in self.by_path.keys() {
             let response = client
-                .list_metadata(kuksa::ListMetadataRequest {
-                    root: path.clone(),
-                    filter: String::new(),
-                })
+                .list_metadata(
+                    self.request(kuksa::ListMetadataRequest {
+                        root: path.clone(),
+                        filter: String::new(),
+                    })
+                    .await?,
+                )
                 .await;
             let exists = match response {
                 Ok(response) => response

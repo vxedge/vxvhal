@@ -26,6 +26,12 @@ struct Args {
         default_value = "http://127.0.0.1:55555"
     )]
     databroker: String,
+    /// PEM CA certificate for the Databroker HTTPS endpoint.
+    #[arg(long, env = "VXVHAL_DATABROKER_CA")]
+    databroker_ca: Option<PathBuf>,
+    /// File containing the Databroker JWT bearer token.
+    #[arg(long, env = "VXVHAL_DATABROKER_TOKEN_FILE")]
+    databroker_token_file: Option<PathBuf>,
     /// The VSS-to-AAOS mapping table.
     #[arg(long, env = "VXVHAL_MAPPING", default_value = "mappings/default.yaml")]
     mapping: PathBuf,
@@ -40,7 +46,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
     let args = Args::parse();
     let mapping = Mapping::load(&args.mapping)?;
-    let signals = Signals::new(&args.databroker, &mapping.properties)?;
+    let ca = args
+        .databroker_ca
+        .as_ref()
+        .map(std::fs::read)
+        .transpose()
+        .map_err(|error| format!("cannot read Databroker CA certificate: {error}"))?;
+    let signals = Signals::with_credentials(
+        &args.databroker,
+        &mapping.properties,
+        ca,
+        args.databroker_token_file,
+    )?;
     tokio::spawn(signals.clone().run());
     tracing::info!(
         listen = %args.listen,

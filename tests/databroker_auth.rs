@@ -1,0 +1,123 @@
+//! Live read and subscription checks against a TLS- and JWT-enabled Databroker.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use tonic::transport::{Certificate, ClientTlsConfig, Endpoint};
+use vxvhal::mapping::Mapping;
+use vxvhal::pb::kuksa::{self, val_client::ValClient};
+use vxvhal::signals::{SignalError, Signals};
+
+#[tokio::test]
+async fn authenticated_reads_and_streams_use_the_current_token() {
+    let Ok(addr) = std::env::var("VXVHAL_TEST_SECURE_DATABROKER") else {
+        eprintln!("skipped: set VXVHAL_TEST_SECURE_DATABROKER");
+        return;
+    };
+    let fixture = PathBuf::from(std::env::var_os("VXVHAL_TEST_AUTH_FIXTURE").unwrap());
+    let ca = std::fs::read(fixture.join("ca.pem")).unwrap();
+    let mapping = Mapping::parse(include_str!("../mappings/default.yaml")).unwrap();
+    let speed = mapping
+        .properties
+        .iter()
+        .find(|p| p.vss == "Vehicle.Speed")
+        .unwrap();
+    let token_file = fixture.join("active-test.token");
+    let valid = std::fs::read_to_string(fixture.join("read.token")).unwrap();
+
+    let anonymous =
+        Signals::with_credentials(&addr, &mapping.properties, Some(ca.clone()), None).unwrap();
+    assert!(matches!(
+        anonymous.get(speed).await,
+        Err(SignalError::Call(status)) if status.code() == tonic::Code::Unauthenticated
+    ));
+
+    let untrusted = Signals::with_credentials(
+        &addr,
+        &mapping.properties,
+        Some(std::fs::read(fixture.join("other-ca.pem")).unwrap()),
+        None,
+    )
+    .unwrap();
+    assert!(matches!(
+        untrusted.get(speed).await,
+        Err(SignalError::Call(status)) if status.code() == tonic::Code::Unavailable
+    ));
+
+    std::fs::write(&token_file, "invalid-token").unwrap();
+    let signals = Signals::with_credentials(
+        &addr,
+        &mapping.properties,
+        Some(ca.clone()),
+        Some(token_file.clone()),
+    )
+    .unwrap();
+    assert!(matches!(
+        signals.get(speed).await,
+        Err(SignalError::Call(status)) if status.code() == tonic::Code::Unauthenticated
+    ));
+    std::fs::write(&token_file, &valid).unwrap();
+    signals
+        .get(speed)
+        .await
+        .expect("read with the replacement token");
+    assert!(signals.healthy().await);
+    let mut updates = signals.subscribe();
+    let subscriber = tokio::spawn(signals.clone().run());
+
+    let channel = Endpoint::from_shared(addr)
+        .unwrap()
+        .tls_config(ClientTlsConfig::new().ca_certificate(Certificate::from_pem(ca)))
+        .unwrap()
+        .connect()
+        .await
+        .unwrap();
+    let producer = std::fs::read_to_string(fixture.join("provide.token")).unwrap();
+    let mut producer_client = ValClient::new(channel);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no authenticated stream update"
+        );
+        let mut request = tonic::Request::new(kuksa::PublishValueRequest {
+            signal_id: Some(kuksa::SignalId {
+                signal: Some(kuksa::signal_id::Signal::Path("Vehicle.Speed".into())),
+            }),
+            data_point: Some(kuksa::Datapoint {
+                timestamp: None,
+                value: Some(kuksa::Value {
+                    typed_value: Some(kuksa::value::TypedValue::Float(72.0)),
+                }),
+            }),
+        });
+        request.metadata_mut().insert(
+            "authorization",
+            format!("Bearer {}", producer.trim()).parse().unwrap(),
+        );
+        producer_client.publish_value(request).await.unwrap();
+        if let Ok(Ok(batch)) =
+            tokio::time::timeout(Duration::from_millis(200), updates.recv()).await
+        {
+            assert!(
+                batch
+                    .values
+                    .iter()
+                    .any(|value| value.float_values == [20.0])
+            );
+            break;
+        }
+    }
+
+    let current = signals.get(speed).await.unwrap().unwrap();
+    assert!((current.float_values[0] - 20.0).abs() < 1e-3);
+    std::fs::write(&token_file, "invalid-token").unwrap();
+    assert!(matches!(
+        signals.get(speed).await,
+        Err(SignalError::Call(status)) if status.code() == tonic::Code::Unauthenticated
+    ));
+    std::fs::write(&token_file, valid).unwrap();
+    assert!(signals.get(speed).await.unwrap().is_some());
+    subscriber.abort();
+    std::fs::remove_file(token_file).unwrap();
+}

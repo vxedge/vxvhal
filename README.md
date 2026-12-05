@@ -36,7 +36,6 @@ The default mapping (`mappings/default.yaml`) carries four properties: `PERF_VEH
 
 ## Limits
 
-- No TLS, and no token for the databroker: it works only with a databroker that runs without authorization.
 - Its own gRPC port has no TLS or authentication, and listens on `0.0.0.0:9300` by default. Keep it on an isolated
   network, or set `--listen`.
 - Missing VSS paths are logged and omitted from the subscription. Reads of those properties
@@ -67,6 +66,25 @@ In the AAOS guest, the Vehicle HAL must be the gRPC one, pointed at this address
 already is: `scripts/cuttlefish-vhal-proxy.sh` replaces Cuttlefish's host `vhal_proxy_server` with vxvhal
 (`docs/aaos-cuttlefish.md`).
 
+### Connect to a TLS-enabled Databroker
+
+Use an HTTPS URL whose hostname or IP matches the broker certificate. For a private
+CA, pass its PEM certificate. For a publicly trusted broker, the client uses the
+bundled WebPKI roots when no CA file is supplied.
+
+```bash
+cargo run --locked --release -- \
+  --databroker https://broker.example.com:55555 \
+  --databroker-ca /path/to/ca.pem \
+  --databroker-token-file /path/to/read.token
+```
+
+Give the JWT read access to the mapped VSS signals. Use a file readable by the
+vxvhal process and rotate it by atomically replacing it. Each new Databroker RPC
+reads the current file. A running subscription uses the credentials from when it
+opened and picks up the new token when it reconnects. TLS and the token apply to
+the Databroker connection. See [Limits](#limits) for the AAOS-facing listener.
+
 ## Test
 
 ```
@@ -78,6 +96,16 @@ scripts/databroker.sh stop
 
 The integration test publishes `Vehicle.Speed` to the databroker. It checks that 72 km/h reads back through
 `GetValues` as 20 m/s, and that a later 36 km/h arrives on the property stream as 10 m/s.
+
+To test TLS and JWT against a native Databroker 0.7.2 release binary and its
+release-matched VSS file, run the following with OpenSSL and Python 3 available:
+
+```bash
+scripts/test-databroker-auth.sh /path/to/databroker /path/to/vss_release_6.0.json
+```
+
+The script generates disposable credentials, starts the broker on a temporary
+loopback port, and cleans up the broker and credentials after the test.
 
 ## Interfaces
 
