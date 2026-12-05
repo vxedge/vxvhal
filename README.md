@@ -67,15 +67,67 @@ publishes.
 - The mapping is hand-written. COVESA's AASIG binding and its `vspec2aaproperties` generator are the source of
   the pairs, but COVESA describes that mapping as needing an update, and it is one-way.
 
-## Run
+## Quickstart
 
-```
-cargo run --release -- --databroker http://127.0.0.1:55555 --mapping mappings/default.yaml --listen 0.0.0.0:9300
+On Linux, install Rust through rustup, `protoc`, and Podman. The pinned Rust
+toolchain is selected automatically from the repository root. The quickstart
+uses Databroker 0.7.2 and its VSS model in the published image.
+
+First confirm that the container name `vxvhal-test-databroker` is available.
+From the repository root, start a broker on loopback port 55556 and run both
+examples:
+
+```bash
+(
+  set -e
+  export VXVHAL_TEST_DATABROKER_IMAGE=ghcr.io/eclipse-kuksa/kuksa-databroker@sha256:27a134f15e3caf79156c72434123babb26e9b80bd5423434c85061d074f74658
+  trap 'scripts/databroker.sh stop' EXIT
+  endpoint=$(scripts/databroker.sh)
+  VXVHAL_TEST_DATABROKER="$endpoint" cargo test --locked --test databroker -- --nocapture
+)
 ```
 
-In the AAOS guest, the Vehicle HAL must be the gRPC one, pointed at this address. Cuttlefish's auto guest
-already is: `scripts/cuttlefish-vhal-proxy.sh` replaces Cuttlefish's host `vhal_proxy_server` with vxvhal
-(`docs/aaos-cuttlefish.md`).
+All three integration tests should pass. If port 55556 is in use, set
+`VXVHAL_TEST_PORT` before starting the broker. The block removes the test
+container when it exits. The broker has authorization disabled for this local
+test; the connection is bound to loopback.
+
+- [Read vehicle speed](examples/read-speed/README.md) checks conversion from
+  72 km/h to 20 m/s and a later stream update.
+- [Write HVAC temperature](examples/write-hvac/README.md) uses a stub provider
+  and checks the actuation and return update.
+- [AAOS Cuttlefish](docs/aaos-cuttlefish.md) connects the VHAL server to an
+  Android guest and verifies reads through CarService.
+
+`mappings/` holds the VSS-to-AAOS configuration used by the server.
+`examples/` explains runnable scenarios using that configuration. `tests/`
+contains the executable checks invoked by the examples.
+
+## Run the server
+
+With a Databroker on the host at port 55555:
+
+```bash
+cargo run --locked --release -- --databroker http://127.0.0.1:55555 --mapping mappings/default.yaml --listen 127.0.0.1:9300
+```
+
+For an AAOS guest, bind to an address the guest can reach. The
+[Cuttlefish walkthrough](docs/aaos-cuttlefish.md) covers the proxy setup.
+
+### Build the container payload
+
+On Linux x86-64, install the `x86_64-unknown-linux-musl` Rust target, `protoc`,
+and a musl C compiler, then run:
+
+```bash
+rustup target add x86_64-unknown-linux-musl
+CC_x86_64_unknown_linux_musl=musl-gcc cargo build --locked --release --target x86_64-unknown-linux-musl --target-dir target
+podman build --tag vxvhal --file Containerfile .
+```
+
+The container includes the default mapping. Its Databroker URL defaults to
+`http://127.0.0.1:55555` inside the container's network namespace. Share a
+network namespace with the broker or set `VXVHAL_DATABROKER` to a reachable URL.
 
 ### Connect to a TLS-enabled Databroker
 
@@ -105,8 +157,9 @@ cargo test --test databroker                 # against the pinned Kuksa databrok
 scripts/databroker.sh stop
 ```
 
-The integration test publishes `Vehicle.Speed` to the databroker. It checks that 72 km/h reads back through
-`GetValues` as 20 m/s, and that a later 36 km/h arrives on the property stream as 10 m/s.
+The integration tests cover the speed read and stream, a missing mapping, and
+the HVAC actuator and provider round trip. See [Quickstart](#quickstart) for
+Databroker 0.7.2.
 
 To test TLS and JWT against a native Databroker 0.7.2 release binary and its
 release-matched VSS file, run the following with OpenSSL and Python 3 available:
