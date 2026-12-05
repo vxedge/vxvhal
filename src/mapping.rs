@@ -24,6 +24,15 @@ pub enum ValueType {
     Int64,
 }
 
+/// Access advertised through the AAOS property and area configurations.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Access {
+    #[default]
+    Read,
+    ReadWrite,
+}
+
 /// How an AAOS property changes, as `VehiclePropertyChangeMode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -33,7 +42,7 @@ pub enum ChangeMode {
     Continuous,
 }
 
-/// One AAOS property and area, backed by one VSS signal. Read-only in 0.1.
+/// One AAOS property and area, backed by one VSS signal.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Property {
@@ -48,6 +57,11 @@ pub struct Property {
     pub vss: String,
     #[serde(rename = "type")]
     pub value_type: ValueType,
+    #[serde(default)]
+    pub access: Access,
+    /// Override the scalar type sent to Databroker when it differs from the AAOS type.
+    #[serde(default)]
+    pub write_type: Option<ValueType>,
     /// AAOS value = VSS value * scale + offset.
     #[serde(default = "one")]
     pub scale: f64,
@@ -90,6 +104,8 @@ pub enum MappingError {
         "mapping row {name}: a continuous property needs 0 < min_sample_rate <= max_sample_rate"
     )]
     SampleRate { name: String },
+    #[error("mapping row {name}: writable conversion must be finite and reversible")]
+    WriteConversion { name: String },
 }
 
 impl Mapping {
@@ -120,6 +136,19 @@ impl Mapping {
                     area: p.area,
                 });
             }
+            if p.access == Access::ReadWrite {
+                let reversible = if p.values.is_empty() {
+                    p.scale.is_finite() && p.scale != 0.0 && p.offset.is_finite()
+                } else {
+                    let values: std::collections::HashSet<_> = p.values.values().collect();
+                    values.len() == p.values.len()
+                };
+                if !reversible || p.change_mode == ChangeMode::Static {
+                    return Err(MappingError::WriteConversion {
+                        name: p.name.clone(),
+                    });
+                }
+            }
             if p.change_mode == ChangeMode::Continuous
                 && !(p.min_sample_rate > 0.0 && p.min_sample_rate <= p.max_sample_rate)
             {
@@ -148,19 +177,61 @@ impl Property {
             ChangeMode::OnChange => vhal::VehiclePropertyChangeMode::OnChange,
             ChangeMode::Continuous => vhal::VehiclePropertyChangeMode::Continuous,
         };
+        let access = match self.access {
+            Access::Read => vhal::VehiclePropertyAccess::Read,
+            Access::ReadWrite => vhal::VehiclePropertyAccess::ReadWrite,
+        };
         vhal::VehiclePropConfig {
             prop: self.prop,
-            access: vhal::VehiclePropertyAccess::Read as i32,
+            access: access as i32,
             change_mode: change_mode as i32,
             area_configs: vec![vhal::VehicleAreaConfig {
                 area_id: self.area,
-                access: vhal::VehiclePropertyAccess::Read as i32,
+                access: access as i32,
                 ..Default::default()
             }],
             config_array: self.config_array.clone(),
             min_sample_rate: self.min_sample_rate,
             max_sample_rate: self.max_sample_rate,
             ..Default::default()
+        }
+    }
+
+    /// Convert exactly one AAOS scalar to the value sent in an actuation request.
+    pub fn to_actuation(&self, value: &vhal::VehiclePropValue) -> Option<TypedValue> {
+        if !value.byte_values.is_empty() || !value.string_value.is_empty() {
+            return None;
+        }
+        let number = match (
+            self.value_type,
+            value.float_values.as_slice(),
+            value.int32_values.as_slice(),
+            value.int64_values.as_slice(),
+        ) {
+            (ValueType::Float, [v], [], []) if v.is_finite() => WriteNumber::Float(f64::from(*v)),
+            (ValueType::Int32, [], [v], []) => WriteNumber::Integer(i64::from(*v)),
+            (ValueType::Int64, [], [], [v]) => WriteNumber::Integer(*v),
+            _ => return None,
+        };
+
+        let vss = if !self.values.is_empty() {
+            let aaos = number.integer()?;
+            let (vss, _) = self.values.iter().find(|(_, value)| **value == aaos)?;
+            WriteNumber::Integer(*vss)
+        } else if self.scale == 1.0 && self.offset == 0.0 {
+            number
+        } else {
+            let converted = (number.exact_float()? - self.offset) / self.scale;
+            WriteNumber::Float(converted)
+        };
+
+        match self.write_type.unwrap_or(self.value_type) {
+            ValueType::Float => {
+                let value = vss.exact_float()? as f32;
+                value.is_finite().then_some(TypedValue::Float(value))
+            }
+            ValueType::Int32 => Some(TypedValue::Int32(vss.integer()?.try_into().ok()?)),
+            ValueType::Int64 => Some(TypedValue::Int64(vss.integer()?)),
         }
     }
 
@@ -196,6 +267,36 @@ impl Property {
             ValueType::Int64 => out.int64_values = vec![y.round() as i64],
         }
         Some(out)
+    }
+}
+
+/// Keep integer payloads exact when no floating-point conversion is required.
+enum WriteNumber {
+    Integer(i64),
+    Float(f64),
+}
+
+impl WriteNumber {
+    fn exact_float(&self) -> Option<f64> {
+        match *self {
+            Self::Float(value) if value.is_finite() => Some(value),
+            Self::Integer(value) if value.unsigned_abs() <= (1 << 53) => Some(value as f64),
+            _ => None,
+        }
+    }
+
+    fn integer(&self) -> Option<i64> {
+        match *self {
+            Self::Integer(value) => Some(value),
+            Self::Float(value)
+                if value.fract() == 0.0
+                    && value >= i64::MIN as f64
+                    && value < -(i64::MIN as f64) =>
+            {
+                Some(value as i64)
+            }
+            Self::Float(_) => None,
+        }
     }
 }
 
@@ -273,6 +374,85 @@ mod tests {
             gear.config().config_array,
             vec![0x0001, 0x0002, 0x0004, 0x0008]
         );
+    }
+
+    #[test]
+    fn writable_mappings_advertise_access_and_invert_units() {
+        let mapping = Mapping::parse(
+            "properties:\n  - {name: Fixture, prop: 1, vss: Vehicle.Fixture, type: float, access: read_write, scale: 2, offset: 10, change_mode: on_change}",
+        )
+        .unwrap();
+        let property = &mapping.properties[0];
+        let config = property.config();
+        assert_eq!(config.access, vhal::VehiclePropertyAccess::ReadWrite as i32);
+        assert_eq!(config.area_configs[0].access, config.access);
+        let mut value = vhal::VehiclePropValue {
+            float_values: vec![22.0],
+            ..Default::default()
+        };
+        assert_eq!(property.to_actuation(&value), Some(TypedValue::Float(6.0)));
+        value.int32_values.push(1);
+        assert_eq!(property.to_actuation(&value), None);
+        value.int32_values.clear();
+        value.float_values[0] = f32::NAN;
+        assert_eq!(property.to_actuation(&value), None);
+        assert!(
+            default_mapping()
+                .properties
+                .iter()
+                .all(|p| p.access == Access::Read)
+        );
+    }
+
+    #[test]
+    fn actuator_enum_uses_the_inverse_mapping_and_the_vss_type() {
+        let mapping = Mapping::parse(
+            "properties:\n  - {name: Fixture, prop: 1, vss: Vehicle.Fixture, type: int64, write_type: int32, access: read_write, values: {126: 4, -1: 2}, change_mode: on_change}",
+        )
+        .unwrap();
+        let property = &mapping.properties[0];
+        let mut value = vhal::VehiclePropValue {
+            int64_values: vec![4],
+            ..Default::default()
+        };
+        assert_eq!(property.to_actuation(&value), Some(TypedValue::Int32(126)));
+        value.int64_values[0] = i64::MAX;
+        assert_eq!(property.to_actuation(&value), None);
+    }
+
+    #[test]
+    fn writable_mapping_rejects_ambiguous_or_non_invertible_conversions() {
+        for options in ["scale: 0", "values: {1: 2, 3: 2}", "offset: .inf"] {
+            let text = format!(
+                "properties:\n  - {{name: Fixture, prop: 1, vss: Vehicle.Fixture, type: int32, access: read_write, change_mode: on_change, {options}}}"
+            );
+            assert!(matches!(
+                Mapping::parse(&text),
+                Err(MappingError::WriteConversion { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn actuator_integers_do_not_round_or_saturate() {
+        let mapping = Mapping::parse(
+            "properties:\n  - {name: Fixture, prop: 1, vss: Vehicle.Fixture, type: int64, access: read_write, change_mode: on_change}",
+        )
+        .unwrap();
+        let mut property = mapping.properties[0].clone();
+        let mut value = vhal::VehiclePropValue {
+            int64_values: vec![i64::MAX],
+            ..Default::default()
+        };
+        assert_eq!(
+            property.to_actuation(&value),
+            Some(TypedValue::Int64(i64::MAX))
+        );
+        property.write_type = Some(ValueType::Int32);
+        assert_eq!(property.to_actuation(&value), None);
+        value.int64_values[0] = 3;
+        property.scale = 2.0;
+        assert_eq!(property.to_actuation(&value), None);
     }
 
     #[test]

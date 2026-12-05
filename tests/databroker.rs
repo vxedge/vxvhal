@@ -12,7 +12,9 @@ use tonic::transport::{Channel, Server};
 use vxvhal::mapping::Mapping;
 use vxvhal::pb::kuksa::{self, val_client::ValClient};
 use vxvhal::pb::vhal::{
-    self, vehicle_server_client::VehicleServerClient, vehicle_server_server::VehicleServerServer,
+    self,
+    vehicle_server_client::VehicleServerClient,
+    vehicle_server_server::{VehicleServer, VehicleServerServer},
 };
 use vxvhal::server::Vhal;
 use vxvhal::signals::Signals;
@@ -164,5 +166,42 @@ async fn check_vhal(addr: &str, include_missing_path: bool) {
     assert_eq!(
         denied.results[0].status,
         vhal::StatusCode::AccessDenied as i32
+    );
+}
+
+#[tokio::test]
+async fn set_values_reports_an_unserved_actuator() {
+    let Some(addr) = databroker() else {
+        eprintln!("skipped: set VXVHAL_TEST_DATABROKER (scripts/databroker.sh)");
+        return;
+    };
+    const FIXTURE_PROP: i32 = 1;
+    let mapping = Mapping::parse(
+        "properties:\n  - {name: ActuationFixture, prop: 1, vss: Vehicle.Cabin.HVAC.Station.Row1.Driver.Temperature, type: float, access: read_write, change_mode: on_change}",
+    )
+    .unwrap();
+    let signals = Signals::new(&addr, &mapping.properties).unwrap();
+    let vhal = Vhal::new(mapping.index(), signals);
+    let mut writes = get(FIXTURE_PROP);
+    let mut valid = writes.requests[0].clone();
+    valid.request_id = 2;
+    valid.value.as_mut().unwrap().float_values = vec![22.0];
+    writes.requests.push(valid);
+
+    let response = vhal
+        .set_values(tonic::Request::new(writes))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(
+        response
+            .results
+            .iter()
+            .map(|result| (result.request_id, result.status))
+            .collect::<Vec<_>>(),
+        [
+            (1, vhal::StatusCode::InvalidArg as i32),
+            (2, vhal::StatusCode::NotAvailable as i32)
+        ]
     );
 }

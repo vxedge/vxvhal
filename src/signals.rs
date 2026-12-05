@@ -142,6 +142,28 @@ impl Signals {
             .and_then(|dp| self.to_value(property, dp)))
     }
 
+    /// Forward a request to the actuator provider. Only broker updates feed the AAOS stream.
+    pub async fn actuate(
+        &self,
+        property: &Property,
+        value: kuksa::value::TypedValue,
+    ) -> Result<(), tonic::Status> {
+        let request = self
+            .request(kuksa::ActuateRequest {
+                signal_id: Some(kuksa::SignalId {
+                    signal: Some(kuksa::signal_id::Signal::Path(property.vss.clone())),
+                }),
+                value: Some(kuksa::Value {
+                    typed_value: Some(value),
+                }),
+            })
+            .await?;
+        tokio::time::timeout(Duration::from_secs(2), self.client.clone().actuate(request))
+            .await
+            .map_err(|_| tonic::Status::deadline_exceeded("Databroker actuation timed out"))??;
+        Ok(())
+    }
+
     /// Whether the databroker answers.
     pub async fn healthy(&self) -> bool {
         let Ok(request) = self.request(kuksa::GetServerInfoRequest {}).await else {
