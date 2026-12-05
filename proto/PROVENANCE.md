@@ -13,3 +13,30 @@ The property IDs in `../mappings/default.yaml` come from `automotive/vehicle/aid
 at the same AOSP commit.
 
 To update: fetch the same paths at the new pin, replace the files, update this table, and run the tests.
+
+## Checking the AOSP pin
+
+Run `python3 scripts/check-aosp-protos.py` to compare each vendored AOSP proto
+byte-for-byte with the recorded commit. The command requires network access and
+exits nonzero if any file differs or cannot be retrieved. To review upstream
+changes without changing the pin, run
+`python3 scripts/check-aosp-protos.py --ref refs/heads/android17-release`.
+A diff requires review of the RPC and message changes before updating the pin.
+
+The recorded Cuttlefish integration used AAOS 26Q2 build 16644040. The
+following audit compares the default mapping with `VehicleProperty.aidl` at
+the pinned AOSP commit. Each property is global (area 0) and read-only.
+
+| Property | ID | AAOS unit | Change mode |
+|---|---|---|---|
+| `PERF_VEHICLE_SPEED` | `0x11600207` | m/s | continuous |
+| `ENGINE_RPM` | `0x11600305` | rpm | continuous |
+| `PERF_ODOMETER` | `0x11600204` | km | continuous |
+| `GEAR_SELECTION` | `0x11400400` | enumerated gear | on change |
+
+The current mapping converts the Databroker's km/h speed to m/s and uses the
+listed units for RPM and odometer. The speed stream and speed, RPM, and gear
+reads were exercised in the recorded guest runs. The odometer has not been read
+in AAOS. The AOSP definitions do not establish an individual vehicle's actual
+signal availability or sample-rate limits. Verify those and the mapping against
+the target vehicle before deployment.
