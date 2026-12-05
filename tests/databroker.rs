@@ -59,8 +59,22 @@ async fn a_published_vss_speed_reaches_the_vhal_api_converted() {
         eprintln!("skipped: set VXVHAL_TEST_DATABROKER (scripts/databroker.sh)");
         return;
     };
-    let mapping = Mapping::parse(include_str!("../mappings/default.yaml")).unwrap();
-    let signals = Signals::new(&addr, &mapping.properties).unwrap();
+    check_vhal(&addr, false).await;
+    check_vhal(&addr, true).await;
+}
+
+async fn check_vhal(addr: &str, include_missing_path: bool) {
+    let mut mapping = Mapping::parse(include_str!("../mappings/default.yaml")).unwrap();
+    let missing_property = include_missing_path.then(|| {
+        let property = mapping
+            .properties
+            .iter_mut()
+            .find(|p| p.prop != SPEED)
+            .unwrap();
+        property.vss = "Vehicle.VxvhalTestMissingSignal".into();
+        property.prop
+    });
+    let signals = Signals::new(addr, &mapping.properties).unwrap();
     tokio::spawn(signals.clone().run());
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -76,7 +90,7 @@ async fn a_published_vss_speed_reaches_the_vhal_api_converted() {
     let mut vhal = VehicleServerClient::connect(format!("http://{local}"))
         .await
         .unwrap();
-    let mut kuksa = ValClient::connect(addr).await.unwrap();
+    let mut kuksa = ValClient::connect(addr.to_owned()).await.unwrap();
 
     // Every mapped property is announced.
     let configs: Vec<_> = vhal
@@ -107,21 +121,34 @@ async fn a_published_vss_speed_reaches_the_vhal_api_converted() {
     // Give the subscription a moment to be in place, then publish until the stream carries it.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no update on the property stream within 10 s (missing path: {include_missing_path})"
+        );
         publish(&mut kuksa, "Vehicle.Speed", 36.0).await;
         match tokio::time::timeout(Duration::from_millis(500), stream.next()).await {
             Ok(Some(Ok(batch))) => {
                 if let Some(v) = batch.values.iter().find(|v| v.prop == SPEED) {
+                    // The broker can send the previous value when the subscription opens.
+                    if (v.float_values[0] - 20.0).abs() < 1e-3 {
+                        continue;
+                    }
                     assert!((v.float_values[0] - 10.0).abs() < 1e-3, "{v:?}");
                     assert!(v.timestamp > 0);
                     break;
                 }
             }
             Ok(other) => panic!("stream ended: {other:?}"),
-            Err(_) => assert!(
-                tokio::time::Instant::now() < deadline,
-                "no update on the property stream within 10 s"
-            ),
+            Err(_) => continue,
         }
+    }
+
+    if let Some(prop) = missing_property {
+        let missing = vhal.get_values(get(prop)).await.unwrap().into_inner();
+        assert_eq!(
+            missing.results[0].status,
+            vhal::StatusCode::NotAvailable as i32
+        );
     }
 
     // An unmapped property is an invalid argument, and writes are refused in 0.1.
