@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use clap::{CommandFactory, Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSource};
 use clap_complete::{Shell, generate};
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
@@ -23,23 +23,31 @@ struct Args {
     #[arg(long)]
     json: bool,
     /// Address to serve the VehicleServer on.
-    #[arg(long, env = "VXVHAL_LISTEN", default_value = "0.0.0.0:9300")]
+    #[arg(
+        long,
+        env = "KUKSA_ANDROID_VHAL_LISTEN",
+        default_value = "0.0.0.0:9300"
+    )]
     listen: std::net::SocketAddr,
     /// The Kuksa databroker (kuksa.val.v2).
     #[arg(
         long,
-        env = "VXVHAL_DATABROKER",
+        env = "KUKSA_ANDROID_VHAL_DATABROKER",
         default_value = "http://127.0.0.1:55555"
     )]
     databroker: String,
     /// PEM CA certificate for the Databroker HTTPS endpoint.
-    #[arg(long, env = "VXVHAL_DATABROKER_CA")]
+    #[arg(long, env = "KUKSA_ANDROID_VHAL_DATABROKER_CA")]
     databroker_ca: Option<PathBuf>,
     /// File containing the Databroker JWT bearer token.
-    #[arg(long, env = "VXVHAL_DATABROKER_TOKEN_FILE")]
+    #[arg(long, env = "KUKSA_ANDROID_VHAL_DATABROKER_TOKEN_FILE")]
     databroker_token_file: Option<PathBuf>,
     /// The VSS-to-AAOS mapping table.
-    #[arg(long, env = "VXVHAL_MAPPING", default_value = "mappings/default.yaml")]
+    #[arg(
+        long,
+        env = "KUKSA_ANDROID_VHAL_MAPPING",
+        default_value = "mappings/default.yaml"
+    )]
     mapping: PathBuf,
     #[command(subcommand)]
     command: Option<Command>,
@@ -55,7 +63,46 @@ enum Command {
 
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
-    let args = Args::parse();
+    let matches = Args::command().get_matches();
+    let mut args = Args::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
+    // CLI flags and the new environment variables take precedence over legacy variables.
+    let fallback = |id: &str, legacy: &str| {
+        if matches
+            .value_source(id)
+            .is_none_or(|source| source == ValueSource::DefaultValue)
+        {
+            std::env::var_os(legacy)
+        } else {
+            None
+        }
+    };
+    if let Some(value) = fallback("listen", "VXVHAL_LISTEN") {
+        args.listen = value.to_string_lossy().parse().unwrap_or_else(|error| {
+            clap::Error::raw(
+                clap::error::ErrorKind::ValueValidation,
+                format!("invalid VXVHAL_LISTEN: {error}"),
+            )
+            .exit()
+        });
+    }
+    if let Some(value) = fallback("databroker", "VXVHAL_DATABROKER") {
+        args.databroker = value.into_string().unwrap_or_else(|_| {
+            clap::Error::raw(
+                clap::error::ErrorKind::InvalidUtf8,
+                "invalid VXVHAL_DATABROKER",
+            )
+            .exit()
+        });
+    }
+    if let Some(value) = fallback("databroker_ca", "VXVHAL_DATABROKER_CA") {
+        args.databroker_ca = Some(value.into());
+    }
+    if let Some(value) = fallback("databroker_token_file", "VXVHAL_DATABROKER_TOKEN_FILE") {
+        args.databroker_token_file = Some(value.into());
+    }
+    if let Some(value) = fallback("mapping", "VXVHAL_MAPPING") {
+        args.mapping = value.into();
+    }
     if let Err(error) = run(args).await {
         eprintln!("vxvhal: {error}");
         return std::process::ExitCode::from(3);

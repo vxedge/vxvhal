@@ -2,7 +2,55 @@ use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 
 fn cli() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_vxvhal"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_vxvhal"));
+    for suffix in [
+        "LISTEN",
+        "DATABROKER",
+        "DATABROKER_CA",
+        "DATABROKER_TOKEN_FILE",
+        "MAPPING",
+    ] {
+        command.env_remove(format!("VXVHAL_{suffix}"));
+        command.env_remove(format!("KUKSA_ANDROID_VHAL_{suffix}"));
+    }
+    command
+}
+
+#[test]
+fn configuration_precedence_is_cli_then_new_then_legacy() {
+    let legacy = cli()
+        .env("VXVHAL_MAPPING", "/missing-legacy")
+        .output()
+        .unwrap();
+    assert_eq!(legacy.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&legacy.stderr).contains("/missing-legacy"));
+
+    let canonical = cli()
+        .env("VXVHAL_MAPPING", "/missing-legacy")
+        .env("KUKSA_ANDROID_VHAL_MAPPING", "/missing-canonical")
+        .output()
+        .unwrap();
+    assert_eq!(canonical.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&canonical.stderr).contains("/missing-canonical"));
+
+    let flag = cli()
+        .env("VXVHAL_MAPPING", "/missing-legacy")
+        .env("KUKSA_ANDROID_VHAL_MAPPING", "/missing-canonical")
+        .args(["--mapping", "/missing-cli"])
+        .output()
+        .unwrap();
+    assert_eq!(flag.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&flag.stderr).contains("/missing-cli"));
+}
+
+#[test]
+fn invalid_legacy_listen_is_a_usage_error() {
+    let output = cli()
+        .env("VXVHAL_LISTEN", "invalid-address")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("VXVHAL_LISTEN"));
 }
 
 #[test]
@@ -50,7 +98,11 @@ fn generated_documentation_matches_cli() {
     );
     let man = cli().arg("man").output().unwrap();
     assert!(man.status.success());
-    assert!(String::from_utf8(man.stdout).unwrap().contains("VXVHAL"));
+    assert!(
+        String::from_utf8(man.stdout)
+            .unwrap()
+            .contains("KUKSA_ANDROID_VHAL")
+    );
 }
 
 #[test]

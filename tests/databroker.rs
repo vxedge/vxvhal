@@ -2,7 +2,7 @@
 //! converted, through `GetValues` and the property stream.
 //!
 //! Needs a databroker: `scripts/databroker.sh` starts the pinned image and prints the address.
-//! Run ignored tests explicitly with `VXVHAL_TEST_DATABROKER` set to a live broker.
+//! Run ignored tests explicitly with `KUKSA_ANDROID_VHAL_TEST_DATABROKER` set to a live broker.
 
 use std::time::Duration;
 
@@ -22,7 +22,11 @@ use vxvhal::signals::Signals;
 const SPEED: i32 = 0x1160_0207;
 
 fn databroker() -> String {
-    std::env::var("VXVHAL_TEST_DATABROKER").expect("set VXVHAL_TEST_DATABROKER to a live broker")
+    match std::env::var("KUKSA_ANDROID_VHAL_TEST_DATABROKER") {
+        Err(std::env::VarError::NotPresent) => std::env::var("VXVHAL_TEST_DATABROKER"),
+        value => value,
+    }
+    .expect("set KUKSA_ANDROID_VHAL_TEST_DATABROKER to a live broker")
 }
 
 async fn publish(kuksa: &mut ValClient<Channel>, path: &str, km_h: f32) {
@@ -56,7 +60,7 @@ fn get(prop: i32) -> vhal::VehiclePropValueRequests {
 }
 
 #[tokio::test]
-#[ignore = "requires VXVHAL_TEST_DATABROKER"]
+#[ignore = "requires KUKSA_ANDROID_VHAL_TEST_DATABROKER"]
 async fn a_published_vss_speed_reaches_the_vhal_api_converted() {
     let addr = databroker();
     check_vhal(&addr, false).await;
@@ -168,7 +172,7 @@ async fn check_vhal(addr: &str, include_missing_path: bool) {
 }
 
 #[tokio::test]
-#[ignore = "requires VXVHAL_TEST_DATABROKER"]
+#[ignore = "requires KUKSA_ANDROID_VHAL_TEST_DATABROKER"]
 async fn set_values_reports_an_unserved_actuator() {
     let addr = databroker();
     const FIXTURE_PROP: i32 = 1;
@@ -203,7 +207,7 @@ async fn set_values_reports_an_unserved_actuator() {
 }
 
 #[tokio::test]
-#[ignore = "requires VXVHAL_TEST_DATABROKER"]
+#[ignore = "requires KUKSA_ANDROID_VHAL_TEST_DATABROKER"]
 async fn hvac_write_reaches_provider_and_returns_on_property_stream() {
     let addr = databroker();
     const HVAC: i32 = 0x1560_0503;

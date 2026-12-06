@@ -53,13 +53,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Run live integration test
         env:
-          VXVHAL_TEST_DATABROKER_IMAGE: ${{ matrix.image }}
+          KUKSA_ANDROID_VHAL_TEST_DATABROKER_IMAGE: ${{ matrix.image }}
           DATABROKER_VERSION: ${{ matrix.version }}
         run: |
           endpoint=$(scripts/databroker.sh)
           trap 'scripts/databroker.sh stop' EXIT
           test -n "$endpoint"
-          export VXVHAL_TEST_DATABROKER="$endpoint"
+          export KUKSA_ANDROID_VHAL_TEST_DATABROKER="$endpoint"
           if [[ "$DATABROKER_VERSION" == 0.7.1 ]]; then
             cargo test --locked --test databroker a_published_vss_speed_reaches_the_vhal_api_converted -- --ignored --exact
           else

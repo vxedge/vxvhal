@@ -5,7 +5,7 @@ Android guest. From the repository root, with a Databroker 0.7.2 running and its
 VSS 6.0 model loaded, set its address and run the integration test:
 
 ```bash
-export VXVHAL_TEST_DATABROKER=http://127.0.0.1:55556
+export KUKSA_ANDROID_VHAL_TEST_DATABROKER=http://127.0.0.1:55556
 cargo test --locked --test databroker a_published_vss_speed_reaches_the_vhal_api_converted -- --ignored --exact --nocapture
 ```
 
