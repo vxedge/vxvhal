@@ -114,6 +114,20 @@ cargo run --locked --release -- --databroker http://127.0.0.1:55555 --mapping ma
 For an AAOS guest, bind to an address the guest can reach. The
 [Cuttlefish walkthrough](docs/aaos-cuttlefish.md) covers the proxy setup.
 
+`vxvhal --help` lists options and defaults; `vxvhal --version` prints the version.
+With `--json`, the server emits one JSON object on stdout after its listener is
+bound, for example `{"event":"listening","listen":"127.0.0.1:9300"}`. This
+reports listener readiness, not Databroker connectivity. Diagnostics go to stderr.
+Exit codes are 0 for success, 2 for invalid command-line usage, and 3 for a
+server or host failure. Code 1 is reserved for a failed check; the server has no
+check command.
+
+Generate shell completions with `vxvhal completions bash` (also `elvish`,
+`fish`, `powershell`, and `zsh`) and the roff manual with `vxvhal man`. Release
+archives include these files, the default mapping, license, and notice. From a
+repository checkout, `bash scripts/package-release.sh BINARY TARGET OUTPUT_DIR`
+builds the same archive from an already-built executable.
+
 ### Build the container payload
 
 On Linux x86-64, install the `x86_64-unknown-linux-musl` Rust target, `protoc`,

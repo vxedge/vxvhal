@@ -20,6 +20,13 @@ jobs:
         run: cargo build --all-targets
       - name: Run unit tests
         run: cargo test --locked --lib
+      - name: Check CLI behavior
+        run: cargo test --locked --test cli
+      - name: Check release archive
+        run: |
+          bash scripts/package-release.sh target/debug/vxvhal x86_64-unknown-linux-gnu "$RUNNER_TEMP/vxvhal-package"
+          tar -tzf "$RUNNER_TEMP"/vxvhal-package/*.tar.gz | grep -F '/man/vxvhal.1'
+          tar -tzf "$RUNNER_TEMP"/vxvhal-package/*.tar.gz | grep -F '/completions/vxvhal.bash'
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
       - name: Format

@@ -2,9 +2,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use clap::Parser;
+use clap::{CommandFactory, Parser, Subcommand};
+use clap_complete::{Shell, generate};
+use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Notify;
+use tokio_stream::wrappers::TcpListenerStream;
 use tonic::transport::Server;
 
 use vxvhal::mapping::Mapping;
@@ -16,6 +19,9 @@ use vxvhal::signals::Signals;
 #[derive(Parser)]
 #[command(version)]
 struct Args {
+    /// Print a JSON readiness event on stdout; diagnostics remain on stderr.
+    #[arg(long)]
+    json: bool,
     /// Address to serve the VehicleServer on.
     #[arg(long, env = "VXVHAL_LISTEN", default_value = "0.0.0.0:9300")]
     listen: std::net::SocketAddr,
@@ -35,16 +41,49 @@ struct Args {
     /// The VSS-to-AAOS mapping table.
     #[arg(long, env = "VXVHAL_MAPPING", default_value = "mappings/default.yaml")]
     mapping: PathBuf,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Generate a shell completion script on stdout.
+    Completions { shell: Shell },
+    /// Generate the manual page in roff format on stdout.
+    Man,
 }
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> std::process::ExitCode {
+    let args = Args::parse();
+    if let Err(error) = run(args).await {
+        eprintln!("vxvhal: {error}");
+        return std::process::ExitCode::from(3);
+    }
+    std::process::ExitCode::SUCCESS
+}
+
+async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(command) = args.command {
+        match command {
+            Command::Completions { shell } => {
+                generate(
+                    shell,
+                    &mut Args::command(),
+                    "vxvhal",
+                    &mut std::io::stdout(),
+                );
+            }
+            Command::Man => clap_mangen::Man::new(Args::command()).render(&mut std::io::stdout())?,
+        }
+        return Ok(());
+    }
     tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
         .init();
-    let args = Args::parse();
     let mapping = Mapping::load(&args.mapping)?;
     let ca = args
         .databroker_ca
@@ -58,20 +97,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ca,
         args.databroker_token_file,
     )?;
+    let listener = TcpListener::bind(args.listen).await?;
+    let listen = listener.local_addr()?;
     tokio::spawn(signals.clone().run());
     tracing::info!(
-        listen = %args.listen,
+        listen = %listen,
         databroker = %args.databroker,
         properties = mapping.properties.len(),
         "vxvhal serving"
     );
+    if args.json {
+        println!(
+            "{}",
+            serde_json::json!({"event": "listening", "listen": listen.to_string()})
+        );
+    }
     let stop = Arc::new(Notify::new());
     let server = Server::builder()
         .add_service(VehicleServerServer::new(Vhal::new(
             mapping.index(),
             signals,
         )))
-        .serve_with_shutdown(args.listen, {
+        .serve_with_incoming_shutdown(TcpListenerStream::new(listener), {
             let stop = stop.clone();
             async move { stop.notified().await }
         });
