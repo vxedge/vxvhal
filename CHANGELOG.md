@@ -6,8 +6,28 @@ All notable changes to this repo are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-06
+
+### Added
+
+- Forward supported writable Vehicle HAL properties to Databroker actuation; provide an example
+  mapping and simulated provider test for the driver's HVAC temperature setpoint.
+- Support TLS with public or configured private CAs and JWT token files for the Databroker
+  connection. Document token rotation and provide a secure connection example.
+- Document an AAOS 26Q2 Cuttlefish HVAC write received by a simulated provider and read back
+  through CarService with Databroker 0.7.2.
+- Add an AOSP VehicleServer contract check, CLI JSON readiness event, shell completions, manual
+  page, and native x86-64 and ARM64 release archive validation.
+
+### Changed
+
+- CLI diagnostics go to stderr; invalid usage exits with code 2 and server or host errors with
+  code 3. The JSON event reports listener readiness, not Databroker connectivity.
+- Test compatibility with Databroker 0.7.2; the existing 0.7.1 read-path CI check is retained.
+
 ### Fixed
 
+- A missing VSS path no longer prevents valid configured paths from streaming.
 - Texts call vxvhal a Vehicle HAL server and a Kuksa consumer, no longer an "Eclipse Kuksa provider", and drop the
   comparison with a production car. The README lists the security, subscription and sample-rate limits and which
   properties AAOS has read.
@@ -46,6 +66,7 @@ First release: the read path from a Kuksa databroker to an AAOS 26Q2 guest's Veh
   mapping, listening on `:9300` and reading the databroker at `127.0.0.1:55555`; the image the vxparts part
   `svc/signal/app/vxvhal` publishes.
 
-[Unreleased]: https://github.com/vxedge/vxvhal/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/vxedge/vxvhal/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/vxedge/vxvhal/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/vxedge/vxvhal/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/vxedge/vxvhal/releases/tag/v0.1.0
