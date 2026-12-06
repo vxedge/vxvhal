@@ -101,3 +101,46 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check
+
+  release-archive:
+    name: Release archive (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler musl-tools
+      - uses: Swatinem/rust-cache@v2
+      - name: Build, package and verify without publishing
+        env:
+          TARGET: ${{ matrix.target }}
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_musl: musl-gcc
+        run: |
+          cargo build --locked --release --target "$TARGET"
+          binary="target/$TARGET/release/vxvhal"
+          bash scripts/package-release.sh "$binary" "$TARGET" "$RUNNER_TEMP/package"
+          cd "$RUNNER_TEMP/package"
+          sha256sum ./*.tar.gz > "SHA256SUMS-$TARGET"
+          sha256sum --check "SHA256SUMS-$TARGET"
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -xzf ./*.tar.gz -C "$RUNNER_TEMP/unpacked"
+          package=$(find "$RUNNER_TEMP/unpacked" -mindepth 1 -maxdepth 1 -type d -print -quit)
+          test -n "$package"
+          test "$("$package/vxvhal" --version)" = "$("$GITHUB_WORKSPACE/$binary" --version)"
+          test -s "$package/man/vxvhal.1"
+          for shell in bash elvish fish powershell zsh; do test -s "$package/completions/vxvhal.$shell"; done
+          bash -n "$package/completions/vxvhal.bash"
+          test -s "$package/mappings/default.yaml"
+          test -s "$package/LICENSE"
+          test -s "$package/NOTICE"
