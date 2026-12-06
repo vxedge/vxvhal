@@ -9,11 +9,10 @@ use vxvhal::pb::kuksa::{self, val_client::ValClient};
 use vxvhal::signals::{SignalError, Signals};
 
 #[tokio::test]
+#[ignore = "requires a TLS/JWT test broker and fixtures"]
 async fn authenticated_reads_and_streams_use_the_current_token() {
-    let Ok(addr) = std::env::var("VXVHAL_TEST_SECURE_DATABROKER") else {
-        eprintln!("skipped: set VXVHAL_TEST_SECURE_DATABROKER");
-        return;
-    };
+    let addr = std::env::var("VXVHAL_TEST_SECURE_DATABROKER")
+        .expect("set VXVHAL_TEST_SECURE_DATABROKER to a TLS/JWT test broker");
     let fixture = PathBuf::from(std::env::var_os("VXVHAL_TEST_AUTH_FIXTURE").unwrap());
     let ca = std::fs::read(fixture.join("ca.pem")).unwrap();
     let mapping = Mapping::parse(include_str!("../mappings/default.yaml")).unwrap();

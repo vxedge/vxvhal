@@ -2,7 +2,7 @@
 //! converted, through `GetValues` and the property stream.
 //!
 //! Needs a databroker: `scripts/databroker.sh` starts the pinned image and prints the address.
-//! Runs only when `VXVHAL_TEST_DATABROKER` is set, so plain `cargo test` stays self-contained.
+//! Run ignored tests explicitly with `VXVHAL_TEST_DATABROKER` set to a live broker.
 
 use std::time::Duration;
 
@@ -21,8 +21,8 @@ use vxvhal::signals::Signals;
 
 const SPEED: i32 = 0x1160_0207;
 
-fn databroker() -> Option<String> {
-    std::env::var("VXVHAL_TEST_DATABROKER").ok()
+fn databroker() -> String {
+    std::env::var("VXVHAL_TEST_DATABROKER").expect("set VXVHAL_TEST_DATABROKER to a live broker")
 }
 
 async fn publish(kuksa: &mut ValClient<Channel>, path: &str, km_h: f32) {
@@ -56,11 +56,9 @@ fn get(prop: i32) -> vhal::VehiclePropValueRequests {
 }
 
 #[tokio::test]
+#[ignore = "requires VXVHAL_TEST_DATABROKER"]
 async fn a_published_vss_speed_reaches_the_vhal_api_converted() {
-    let Some(addr) = databroker() else {
-        eprintln!("skipped: set VXVHAL_TEST_DATABROKER (scripts/databroker.sh)");
-        return;
-    };
+    let addr = databroker();
     check_vhal(&addr, false).await;
     check_vhal(&addr, true).await;
 }
@@ -170,11 +168,9 @@ async fn check_vhal(addr: &str, include_missing_path: bool) {
 }
 
 #[tokio::test]
+#[ignore = "requires VXVHAL_TEST_DATABROKER"]
 async fn set_values_reports_an_unserved_actuator() {
-    let Some(addr) = databroker() else {
-        eprintln!("skipped: set VXVHAL_TEST_DATABROKER (scripts/databroker.sh)");
-        return;
-    };
+    let addr = databroker();
     const FIXTURE_PROP: i32 = 1;
     let mapping = Mapping::parse(
         "properties:\n  - {name: ActuationFixture, prop: 1, vss: Vehicle.Cabin.HVAC.Station.Row1.Passenger.Temperature, type: float, access: read_write, change_mode: on_change}",
@@ -207,11 +203,9 @@ async fn set_values_reports_an_unserved_actuator() {
 }
 
 #[tokio::test]
+#[ignore = "requires VXVHAL_TEST_DATABROKER"]
 async fn hvac_write_reaches_provider_and_returns_on_property_stream() {
-    let Some(addr) = databroker() else {
-        eprintln!("skipped: set VXVHAL_TEST_DATABROKER (scripts/databroker.sh)");
-        return;
-    };
+    let addr = databroker();
     const HVAC: i32 = 0x1560_0503;
     const DRIVER: i32 = 1;
     const PATH: &str = "Vehicle.Cabin.HVAC.Station.Row1.Driver.Temperature";
