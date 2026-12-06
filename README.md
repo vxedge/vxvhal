@@ -96,6 +96,8 @@ test; the connection is bound to loopback.
   72 km/h to 20 m/s and a later stream update.
 - [Write HVAC temperature](examples/write-hvac/README.md) uses a stub provider
   and checks the actuation and return update.
+- [Connect to a secured Databroker](examples/secure-databroker/README.md)
+  shows TLS and JWT configuration and the local authentication test.
 - [AAOS Cuttlefish](docs/aaos-cuttlefish.md) connects the VHAL server to an
   Android guest and verifies reads through CarService.
 
