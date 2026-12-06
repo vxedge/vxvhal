@@ -22,6 +22,8 @@ jobs:
         run: cargo test --locked --lib
       - name: Check CLI behavior
         run: cargo test --locked --test cli
+      - name: Check broker helper safety
+        run: cargo test --locked --test databroker_helper
       - name: Check release archive
         run: |
           bash scripts/package-release.sh target/debug/vxvhal x86_64-unknown-linux-gnu "$RUNNER_TEMP/vxvhal-package"
@@ -54,14 +56,14 @@ jobs:
           VXVHAL_TEST_DATABROKER_IMAGE: ${{ matrix.image }}
           DATABROKER_VERSION: ${{ matrix.version }}
         run: |
-          trap 'scripts/databroker.sh stop' EXIT
           endpoint=$(scripts/databroker.sh)
+          trap 'scripts/databroker.sh stop' EXIT
           test -n "$endpoint"
           export VXVHAL_TEST_DATABROKER="$endpoint"
           if [[ "$DATABROKER_VERSION" == 0.7.1 ]]; then
-            cargo test --locked --test databroker a_published_vss_speed_reaches_the_vhal_api_converted -- --exact
+            cargo test --locked --test databroker a_published_vss_speed_reaches_the_vhal_api_converted -- --ignored --exact
           else
-            cargo test --locked --test databroker
+            cargo test --locked --test databroker -- --ignored
           fi
 
   container:

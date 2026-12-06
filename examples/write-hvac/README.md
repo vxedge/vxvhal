@@ -6,7 +6,7 @@ with the broker running and its VSS 6.0 model loaded, run:
 
 ```bash
 export VXVHAL_TEST_DATABROKER=http://127.0.0.1:55556
-cargo test --locked --test databroker hvac_write_reaches_provider_and_returns_on_property_stream -- --exact --nocapture
+cargo test --locked --test databroker hvac_write_reaches_provider_and_returns_on_property_stream -- --ignored --exact --nocapture
 ```
 
 Expected result: one passing test. It checks that an actuator without a provider

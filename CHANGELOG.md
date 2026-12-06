@@ -6,6 +6,16 @@ All notable changes to this repo are documented here. Format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Mark Databroker and TLS/JWT integration tests as ignored unless explicitly selected, so a
+  normal test run cannot report a skipped live test as passed.
+
+### Fixed
+
+- The local Databroker helper refuses to reuse an existing container and only removes a
+  container bearing its test label. Start-failure cleanup is limited to the container it created.
+
 ## [0.2.0] - 2026-12-06
 
 ### Added

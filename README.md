@@ -81,9 +81,9 @@ examples:
 (
   set -e
   export VXVHAL_TEST_DATABROKER_IMAGE=ghcr.io/eclipse-kuksa/kuksa-databroker@sha256:27a134f15e3caf79156c72434123babb26e9b80bd5423434c85061d074f74658
-  trap 'scripts/databroker.sh stop' EXIT
   endpoint=$(scripts/databroker.sh)
-  VXVHAL_TEST_DATABROKER="$endpoint" cargo test --locked --test databroker -- --nocapture
+  trap 'scripts/databroker.sh stop' EXIT
+  VXVHAL_TEST_DATABROKER="$endpoint" cargo test --locked --test databroker -- --ignored --nocapture
 )
 ```
 
@@ -167,9 +167,9 @@ the Databroker connection. See [Limits](#limits) for the AAOS-facing listener.
 ## Test
 
 ```
-cargo test                                   # unit tests
+cargo test                                   # unit tests; live broker tests are ignored
 export VXVHAL_TEST_DATABROKER=$(scripts/databroker.sh)
-cargo test --test databroker                 # against the pinned Kuksa databroker 0.7.1
+cargo test --test databroker -- --ignored    # against the pinned Kuksa databroker 0.7.2
 scripts/databroker.sh stop
 ```
 
