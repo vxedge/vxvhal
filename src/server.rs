@@ -1,9 +1,11 @@
 //! The `VehicleServer` gRPC service that AAOS's `GRPCVehicleHardware` calls.
 
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
+use tokio::task::JoinSet;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::{Stream, StreamExt};
 use tonic::{Request, Response, Status};
@@ -15,12 +17,13 @@ use crate::signals::Signals;
 type Stream_<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send + 'static>>;
 
 /// The Vehicle HAL service backed by [`Signals`].
+#[derive(Clone)]
 pub struct Vhal {
     properties: Arc<HashMap<(i32, i32), Property>>,
     signals: Signals,
     /// What AAOS has subscribed to, for `Dump`. Updates go to every open stream regardless:
     /// AAOS's DefaultVehicleHal filters by its own subscriptions.
-    subscribed: Mutex<HashSet<(i32, i32)>>,
+    subscribed: Arc<Mutex<HashSet<(i32, i32)>>>,
 }
 
 impl Vhal {
@@ -28,7 +31,7 @@ impl Vhal {
         Self {
             properties: Arc::new(properties),
             signals,
-            subscribed: Mutex::new(HashSet::new()),
+            subscribed: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 
@@ -74,6 +77,50 @@ fn status(code: vhal::StatusCode) -> vhal::VehicleHalCallStatus {
     }
 }
 
+// Bound work across independent signals while preserving request order for each signal.
+async fn run_write_groups<F, Fut>(
+    groups: Vec<Vec<(usize, vhal::VehiclePropValueRequest)>>,
+    execute: F,
+) -> Result<Vec<vhal::SetValueResult>, Status>
+where
+    F: Fn(Option<vhal::VehiclePropValue>) -> Fut + Clone + Send + 'static,
+    Fut: Future<Output = vhal::StatusCode> + Send + 'static,
+{
+    const MAX_CONCURRENT_SIGNALS: usize = 16;
+    let mut tasks = JoinSet::new();
+    let mut completed = Vec::new();
+    for group in groups {
+        if tasks.len() == MAX_CONCURRENT_SIGNALS {
+            completed.extend(
+                tasks
+                    .join_next()
+                    .await
+                    .expect("a task is running")
+                    .map_err(|_| Status::internal("actuation task failed"))?,
+            );
+        }
+        let execute = execute.clone();
+        tasks.spawn(async move {
+            let mut results = Vec::with_capacity(group.len());
+            for (index, request) in group {
+                results.push((
+                    index,
+                    vhal::SetValueResult {
+                        request_id: request.request_id,
+                        status: execute(request.value).await as i32,
+                    },
+                ));
+            }
+            results
+        });
+    }
+    while let Some(result) = tasks.join_next().await {
+        completed.extend(result.map_err(|_| Status::internal("actuation task failed"))?);
+    }
+    completed.sort_unstable_by_key(|(index, _)| *index);
+    Ok(completed.into_iter().map(|(_, result)| result).collect())
+}
+
 #[tonic::async_trait]
 impl VehicleServer for Vhal {
     type GetAllPropertyConfigStream = Stream_<vhal::VehiclePropConfig>;
@@ -93,14 +140,21 @@ impl VehicleServer for Vhal {
         &self,
         request: Request<vhal::VehiclePropValueRequests>,
     ) -> Result<Response<vhal::SetValueResults>, Status> {
-        let requests = request.into_inner().requests;
-        let mut results = Vec::with_capacity(requests.len());
-        for request in requests {
-            results.push(vhal::SetValueResult {
-                request_id: request.request_id,
-                status: self.set_value(request.value).await as i32,
-            });
+        let mut groups: HashMap<Option<String>, Vec<_>> = HashMap::new();
+        for (index, request) in request.into_inner().requests.into_iter().enumerate() {
+            let path = request
+                .value
+                .as_ref()
+                .and_then(|value| self.property(value.prop, value.area_id))
+                .map(|property| property.vss.clone());
+            groups.entry(path).or_default().push((index, request));
         }
+        let service = self.clone();
+        let results = run_write_groups(groups.into_values().collect(), move |value| {
+            let service = service.clone();
+            async move { service.set_value(value).await }
+        })
+        .await?;
         Ok(Response::new(vhal::SetValueResults { results }))
     }
 
@@ -283,8 +337,59 @@ fn result(
 
 #[cfg(test)]
 mod actuation_tests {
-    use super::{actuation_status, vhal::StatusCode};
+    use super::{actuation_status, run_write_groups, vhal, vhal::StatusCode};
     use tonic::Code;
+
+    #[tokio::test]
+    async fn independent_signals_run_concurrently_and_same_signal_stays_ordered() {
+        let request = |id, prop| {
+            (
+                id as usize,
+                vhal::VehiclePropValueRequest {
+                    request_id: id,
+                    value: Some(vhal::VehiclePropValue {
+                        prop,
+                        ..Default::default()
+                    }),
+                },
+            )
+        };
+        let groups = vec![vec![request(0, 1), request(1, 2)], vec![request(2, 3)]];
+        let (events, mut observed) = tokio::sync::mpsc::unbounded_channel();
+        let release = std::sync::Arc::new(tokio::sync::Notify::new());
+        let gate = release.clone();
+        let work = tokio::spawn(run_write_groups(groups, move |value| {
+            let events = events.clone();
+            let gate = gate.clone();
+            async move {
+                let prop = value.unwrap().prop;
+                events.send(prop).unwrap();
+                if prop == 1 {
+                    gate.notified().await;
+                }
+                StatusCode::Ok
+            }
+        }));
+        let mut first = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            vec![
+                observed.recv().await.unwrap(),
+                observed.recv().await.unwrap(),
+            ]
+        })
+        .await
+        .expect("independent signal did not start");
+        first.sort();
+        assert_eq!(first, vec![1, 3]);
+        assert!(observed.try_recv().is_err());
+        release.notify_one();
+        assert_eq!(observed.recv().await, Some(2));
+        let results = work.await.unwrap().unwrap();
+        assert_eq!(
+            results.iter().map(|r| r.request_id).collect::<Vec<_>>(),
+            vec![0, 1, 2]
+        );
+        assert!(results.iter().all(|r| r.status == StatusCode::Ok as i32));
+    }
 
     #[test]
     fn databroker_errors_map_to_vhal_statuses() {
