@@ -83,6 +83,7 @@ jobs:
       - name: Build and smoke-test the OCI image
         run: |
           podman build --tag vxvhal-ci --file Containerfile .
+          test "$(podman image inspect --format '{{.Config.User}}' vxvhal-ci)" = '65532:65532'
           container=$(podman run --detach --network none vxvhal-ci)
           trap 'podman logs "$container"; podman rm --force "$container" >/dev/null' EXIT
           for attempt in {1..20}; do

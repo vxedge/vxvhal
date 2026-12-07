@@ -8,4 +8,5 @@ FROM scratch
 COPY target/x86_64-unknown-linux-musl/release/vxvhal /vxvhal
 COPY mappings/default.yaml /etc/vxvhal/mapping.yaml
 ENV KUKSA_ANDROID_VHAL_MAPPING=/etc/vxvhal/mapping.yaml
+USER 65532:65532
 ENTRYPOINT ["/vxvhal"]
