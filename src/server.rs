@@ -191,7 +191,13 @@ impl VehicleServer for Vhal {
         _: Request<()>,
     ) -> Result<Response<Self::StartPropertyValuesStreamStream>, Status> {
         // A slow reader that falls behind skips the values it missed; the next ones still flow.
-        let stream = BroadcastStream::new(self.signals.subscribe()).filter_map(|r| r.ok().map(Ok));
+        let stream = BroadcastStream::new(self.signals.subscribe()).filter_map(|result| match result {
+            Ok(values) => Some(Ok(values)),
+            Err(error) => {
+                tracing::warn!(%error, "property stream reader fell behind; updates were skipped");
+                None
+            }
+        });
         Ok(Response::new(Box::pin(stream)))
     }
 
