@@ -26,7 +26,7 @@ sends them.
 | `StartPropertyValuesStream` | Every update from the databroker, converted, with timestamps that only move forward |
 | `Subscribe`, `Unsubscribe`, `UpdateSampleRate` | Accepted and recorded; updates are pushed as they arrive, the rate is not enforced |
 | `CheckHealth` | `OK` when the databroker answers |
-| `SetValues` | Forwards writable mappings through Databroker `Actuate`; read-only mappings return `ACCESS_DENIED` |
+| `SetValues` | Forwards writable mappings through Databroker `Actuate`; read-only mappings return `ACCESS_DENIED`. Within a batch, writes to the same VSS signal are sent in order and independent signals run concurrently (up to 16). |
 | Supported-value calls | Not used: no mapped property declares supported-value info |
 
 The default mapping (`mappings/default.yaml`) carries five properties: `PERF_VEHICLE_SPEED` from
