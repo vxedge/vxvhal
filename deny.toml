@@ -27,7 +27,7 @@ allow = [
     "Unicode-3.0",
     "Zlib",
     "MPL-2.0",
-    # webpki-roots (via reqwest's rustls-tls): Mozilla root-CA bundle data,
+    # webpki-roots: Mozilla root-CA bundle data,
     # not code — CDLA-Permissive-2.0 is the correct license for that data.
     "CDLA-Permissive-2.0",
 ]

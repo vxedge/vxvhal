@@ -47,8 +47,14 @@ publishes.
 
 ## Limits
 
-- Its own gRPC port has no TLS or authentication, and listens on `0.0.0.0:9300` by default. Keep it on an isolated
-  network, or set `--listen`.
+- The VehicleServer listener has no TLS or authentication and defaults to `127.0.0.1:9300`.
+  Expose it only on an isolated network. Any client that can reach it can request writes using
+  the bridge’s Databroker permissions, including those granted by an actuation-capable token.
+- Databroker Unix-epoch timestamps are forwarded and older values are clamped to the last
+  timestamp. The AOSP VHAL contract uses elapsed nanoseconds since boot; clock domains and
+  stale values need a guest-aware solution before production use.
+- Broker request deadlines and HTTP/2 keepalive bound some failures, but a disconnected or
+  silent stream does not currently mark the last value unavailable.
 - Missing VSS paths are logged and omitted from the subscription. Reads of those properties
   return `NOT_AVAILABLE`, and available properties continue streaming. Paths are checked again
   whenever vxvhal resubscribes.
@@ -144,7 +150,9 @@ CC_x86_64_unknown_linux_musl=musl-gcc cargo build --locked --release --target x8
 podman build --tag vxvhal --file Containerfile .
 ```
 
-The container includes the default mapping. Its Databroker URL defaults to
+The container includes the default mapping and listens on loopback inside its network
+namespace. Set `KUKSA_ANDROID_VHAL_LISTEN=0.0.0.0:9300` explicitly when a guest must
+reach it, and restrict access to that network. Its Databroker URL defaults to
 `http://127.0.0.1:55555` inside the container's network namespace. Share a
 network namespace with the broker or set `KUKSA_ANDROID_VHAL_DATABROKER` to a reachable URL.
 
@@ -161,7 +169,9 @@ cargo run --locked --release -- \
   --databroker-token-file /path/to/read.token
 ```
 
-Give the JWT read access to the mapped VSS signals. Use a file readable by the
+Give the JWT read access to the mapped VSS signals and actuation permission only when writes
+are needed. The local TLS/JWT integration test covers authenticated reads and streams; it
+does not validate JWT-authorized actuation. Use a file readable by the
 vxvhal process and rotate it by atomically replacing it. Each new Databroker RPC
 reads the current file. A running subscription uses the credentials from when it
 opened and picks up the new token when it reconnects. TLS and the token apply to

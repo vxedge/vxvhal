@@ -26,7 +26,7 @@ struct Args {
     #[arg(
         long,
         env = "KUKSA_ANDROID_VHAL_LISTEN",
-        default_value = "0.0.0.0:9300"
+        default_value = "127.0.0.1:9300"
     )]
     listen: std::net::SocketAddr,
     /// The Kuksa databroker (kuksa.val.v2).

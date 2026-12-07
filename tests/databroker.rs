@@ -152,7 +152,7 @@ async fn check_vhal(addr: &str, include_missing_path: bool) {
         );
     }
 
-    // An unmapped property is an invalid argument, and writes are refused in 0.1.
+    // An unmapped property is an invalid argument, and a read-only mapping refuses writes.
     let bad = vhal
         .get_values(get(0x1160_0999))
         .await
