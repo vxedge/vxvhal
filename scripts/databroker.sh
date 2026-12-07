@@ -8,15 +8,44 @@ image=${KUKSA_ANDROID_VHAL_TEST_DATABROKER_IMAGE-ghcr.io/eclipse-kuksa/kuksa-dat
 name=vxvhal-test-databroker
 port=${KUKSA_ANDROID_VHAL_TEST_PORT-55556}
 label=io.vxedge.vxvhal.test-databroker
+engine=${KUKSA_ANDROID_VHAL_TEST_CONTAINER_ENGINE-podman}
+case "$engine" in
+    podman|docker) ;;
+    *) echo "Unsupported container engine: $engine (use podman or docker)" >&2; exit 2 ;;
+esac
+
+if [ "$engine" = docker ]; then
+    container_exists() {
+        local containers candidate
+        containers=$(docker container ls --all --filter "name=$name" --format '{{.Names}}') || return 125
+        while IFS= read -r candidate; do
+            [ "$candidate" = "$name" ] && return 0
+        done <<< "$containers"
+        return 1
+    }
+else
+    container_exists() { podman container exists "$name"; }
+fi
+
+exists=false
+if container_exists; then
+    exists=true
+else
+    code=$?
+    if [ "$code" -ne 1 ]; then
+        echo "Cannot check test container state with $engine" >&2
+        exit "$code"
+    fi
+fi
 
 if [ "$#" -eq 1 ] && [ "$1" = stop ]; then
-    if podman container exists "$name"; then
-        owner=$(podman inspect --format "{{ index .Config.Labels \"$label\" }}" "$name")
+    if [ "$exists" = true ]; then
+        owner=$("$engine" inspect --format "{{ index .Config.Labels \"$label\" }}" "$name")
         if [ "$owner" != true ]; then
             echo "Refusing to remove unrelated container: $name" >&2
             exit 1
         fi
-        podman rm -f "$name" >/dev/null
+        "$engine" rm -f "$name" >/dev/null
     fi
     exit 0
 fi
@@ -24,13 +53,13 @@ if [ "$#" -ne 0 ]; then
     echo "Usage: $0 [stop]" >&2
     exit 2
 fi
-if podman container exists "$name"; then
+if [ "$exists" = true ]; then
     echo "Container already exists; choose a free test environment: $name" >&2
     exit 1
 fi
-id=$(podman run -d --rm --label "$label=true" --name "$name" -p "127.0.0.1:$port:55555" "$image" --insecure)
+id=$("$engine" run -d --rm --label "$label=true" --name "$name" -p "127.0.0.1:$port:55555" "$image" --insecure)
 # If startup fails, remove only the container created by this invocation.
-cleanup() { podman rm -f "$id" >/dev/null 2>&1 || true; }
+cleanup() { "$engine" rm -f "$id" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 # Wait until it accepts connections, so a test can connect at once.
 for _ in $(seq 60); do

@@ -21,6 +21,7 @@ fn run_helper_with_env(
 printf '%s\n' "$*" >> "$MOCK_LOG"
 case "$1 $2" in
   'container exists') [ "$MOCK_EXISTS" = true ]; exit $? ;;
+  'container ls') [ "$MOCK_FAIL" = true ] && exit 125; [ "$MOCK_EXISTS" = true ] && printf '%s\n' vxvhal-test-databroker; exit 0 ;;
   'inspect --format') printf '%s\n' "$MOCK_LABEL" ;;
   'rm -f') exit 0 ;;
   *) exit 3 ;;
@@ -29,6 +30,7 @@ esac
     )
     .unwrap();
     fs::set_permissions(&podman, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::copy(&podman, tmp.path().join("docker")).unwrap();
     let mut command = Command::new("/bin/bash");
     command
         .arg(concat!(
@@ -41,12 +43,13 @@ esac
         .env("MOCK_EXISTS", exists.to_string())
         .env("MOCK_LABEL", label)
         .env_remove("KUKSA_ANDROID_VHAL_TEST_DATABROKER_IMAGE")
+        .env_remove("KUKSA_ANDROID_VHAL_TEST_CONTAINER_ENGINE")
         .env_remove("KUKSA_ANDROID_VHAL_TEST_PORT");
     for (name, value) in envs {
         command.env(name, value);
     }
     let output = command.output().unwrap();
-    (output, fs::read_to_string(log).unwrap())
+    (output, fs::read_to_string(log).unwrap_or_default())
 }
 
 #[test]
@@ -88,4 +91,31 @@ fn stop_removes_the_labelled_test_container() {
     let (output, calls) = run_helper(&["stop"], "true");
     assert!(output.status.success());
     assert!(calls.contains("rm -f vxvhal-test-databroker"));
+}
+
+#[test]
+fn docker_refuses_unlabelled_container_and_removes_labelled_container() {
+    let env = [("KUKSA_ANDROID_VHAL_TEST_CONTAINER_ENGINE", "docker")];
+    let (output, calls) = run_helper_with_env(&["stop"], "", true, &env);
+    assert!(!output.status.success());
+    assert!(calls.contains("container ls"));
+    assert!(!calls.contains("rm -f"));
+    let (output, calls) = run_helper_with_env(&["stop"], "true", true, &env);
+    assert!(output.status.success());
+    assert!(calls.contains("rm -f vxvhal-test-databroker"));
+}
+
+#[test]
+fn docker_rejects_existing_container_and_daemon_failure() {
+    let docker = [("KUKSA_ANDROID_VHAL_TEST_CONTAINER_ENGINE", "docker")];
+    let (output, calls) = run_helper_with_env(&[], "", true, &docker);
+    assert!(!output.status.success());
+    assert!(!calls.contains("run -d"));
+    let failed = [
+        ("KUKSA_ANDROID_VHAL_TEST_CONTAINER_ENGINE", "docker"),
+        ("MOCK_FAIL", "true"),
+    ];
+    let (output, calls) = run_helper_with_env(&["stop"], "", false, &failed);
+    assert!(!output.status.success());
+    assert!(!calls.contains("rm -f"));
 }
