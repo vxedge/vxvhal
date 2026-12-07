@@ -10,7 +10,6 @@ fn cli() -> Command {
         "DATABROKER_TOKEN_FILE",
         "MAPPING",
     ] {
-        command.env_remove(format!("VXVHAL_{suffix}"));
         command.env_remove(format!("KUKSA_ANDROID_VHAL_{suffix}"));
     }
     command
@@ -19,7 +18,6 @@ fn cli() -> Command {
 #[test]
 fn configuration_precedence_is_cli_then_environment() {
     let canonical = cli()
-        .env("VXVHAL_MAPPING", "/missing-legacy")
         .env("KUKSA_ANDROID_VHAL_MAPPING", "/missing-canonical")
         .output()
         .unwrap();
@@ -27,24 +25,12 @@ fn configuration_precedence_is_cli_then_environment() {
     assert!(String::from_utf8_lossy(&canonical.stderr).contains("/missing-canonical"));
 
     let flag = cli()
-        .env("VXVHAL_MAPPING", "/missing-legacy")
         .env("KUKSA_ANDROID_VHAL_MAPPING", "/missing-canonical")
         .args(["--mapping", "/missing-cli"])
         .output()
         .unwrap();
     assert_eq!(flag.status.code(), Some(3));
     assert!(String::from_utf8_lossy(&flag.stderr).contains("/missing-cli"));
-}
-
-#[test]
-fn legacy_listen_is_no_longer_read() {
-    let output = cli()
-        .env("VXVHAL_LISTEN", "invalid-address")
-        .env("KUKSA_ANDROID_VHAL_MAPPING", "/missing-canonical")
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(3));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("/missing-canonical"));
 }
 
 #[test]

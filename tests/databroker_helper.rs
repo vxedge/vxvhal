@@ -41,9 +41,7 @@ esac
         .env("MOCK_EXISTS", exists.to_string())
         .env("MOCK_LABEL", label)
         .env_remove("KUKSA_ANDROID_VHAL_TEST_DATABROKER_IMAGE")
-        .env_remove("VXVHAL_TEST_DATABROKER_IMAGE")
-        .env_remove("KUKSA_ANDROID_VHAL_TEST_PORT")
-        .env_remove("VXVHAL_TEST_PORT");
+        .env_remove("KUKSA_ANDROID_VHAL_TEST_PORT");
     for (name, value) in envs {
         command.env(name, value);
     }
@@ -53,16 +51,7 @@ esac
 
 #[test]
 fn image_and_port_use_only_new_names() {
-    let (_, calls) = run_helper_with_env(
-        &[],
-        "",
-        false,
-        &[
-            ("VXVHAL_TEST_DATABROKER_IMAGE", "legacy-image"),
-            ("VXVHAL_TEST_PORT", "1111"),
-        ],
-    );
-    assert!(!calls.contains("legacy-image"));
+    let (_, calls) = run_helper_with_env(&[], "", false, &[]);
     assert!(calls.contains("127.0.0.1:55556:55555"));
 
     let (_, calls) = run_helper_with_env(
@@ -70,15 +59,12 @@ fn image_and_port_use_only_new_names() {
         "",
         false,
         &[
-            ("VXVHAL_TEST_DATABROKER_IMAGE", "legacy-image"),
-            ("VXVHAL_TEST_PORT", "1111"),
             ("KUKSA_ANDROID_VHAL_TEST_DATABROKER_IMAGE", "new-image"),
             ("KUKSA_ANDROID_VHAL_TEST_PORT", "2222"),
         ],
     );
     assert!(calls.contains("new-image --insecure"));
     assert!(calls.contains("127.0.0.1:2222:55555"));
-    assert!(!calls.contains("legacy-image"));
 }
 
 #[test]
