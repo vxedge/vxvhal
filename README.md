@@ -95,7 +95,7 @@ examples:
 )
 ```
 
-All three integration tests should pass. If port 55556 is in use, set
+All four integration tests should pass. If port 55556 is in use, set
 `KUKSA_ANDROID_VHAL_TEST_PORT` before starting the broker. The block removes the test
 container when it exits. The broker has authorization disabled for this local
 test; the connection is bound to loopback.
@@ -151,6 +151,10 @@ rustup target add x86_64-unknown-linux-musl
 CC_x86_64_unknown_linux_musl=musl-gcc cargo build --locked --release --target x86_64-unknown-linux-musl --target-dir target
 podman build --tag vxvhal --file Containerfile .
 ```
+
+On a Linux ARM64 host, use `aarch64-unknown-linux-musl` as the Rust target and pass
+`--build-arg TARGET=aarch64-unknown-linux-musl` to `podman build`. The CI builds and
+smoke-tests each architecture on its matching host; it does not publish an image manifest.
 
 The container includes the default mapping and listens on loopback inside its network
 namespace. Set `KUKSA_ANDROID_VHAL_LISTEN=0.0.0.0:9300` explicitly when a guest must
