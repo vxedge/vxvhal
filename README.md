@@ -23,7 +23,7 @@ sends them.
 |---|---|
 | `GetAllPropertyConfig` | Every mapped property, with access from its mapping |
 | `GetValues` | Reads the databroker now and converts; `NOT_AVAILABLE` until the signal has a value |
-| `StartPropertyValuesStream` | Every update from the databroker, converted, with timestamps that only move forward |
+| `StartPropertyValuesStream` | Converts databroker updates, with timestamps that only move forward; a slow reader may miss updates |
 | `Subscribe`, `Unsubscribe`, `UpdateSampleRate` | Accepted and recorded; updates are pushed as they arrive, the rate is not enforced |
 | `CheckHealth` | `OK` when the databroker answers |
 | `SetValues` | Forwards writable mappings through Databroker `Actuate`; read-only mappings return `ACCESS_DENIED`. Within a batch, writes to the same VSS signal are sent in order and independent signals run concurrently (up to 16). |
@@ -58,6 +58,11 @@ publishes.
   Android elapsed time. Production use needs a guest-aware freshness strategy.
 - Broker request deadlines and HTTP/2 keepalive bound some failures. A detected subscription
   loss sends unavailable updates; an otherwise healthy but silent signal has no freshness timeout.
+- A slow property-stream reader can fall behind the bounded broadcast buffer. Missed updates
+  are skipped and logged; the stream does not replay them.
+- The 16-signal concurrency limit applies to each `SetValues` batch, not globally. Separate
+  batches are not serialized against each other, including writes to the same signal. A broker
+  timeout does not establish whether an actuator received or executed a command.
 - Missing VSS paths are logged and omitted from the subscription. Reads of those properties
   return `NOT_AVAILABLE`, and available properties continue streaming. Paths are checked again
   whenever vxvhal resubscribes.
