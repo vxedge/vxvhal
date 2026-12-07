@@ -78,6 +78,9 @@ publishes.
 - The mapping is hand-written. COVESA's AASIG binding and its `vspec2aaproperties` generator are the source of
   the pairs, but COVESA describes that mapping as needing an update, and it is one-way.
 
+The [OEM integration validation gate](docs/oem-validation.md) describes the evidence
+an integrator should collect before an OEM deployment.
+
 ## Quickstart
 
 On Linux, install Rust through rustup, `protoc`, and Podman or Docker. The pinned Rust
