@@ -35,7 +35,7 @@ The default mapping (`mappings/default.yaml`) carries five properties: `PERF_VEH
 `Vehicle.Powertrain.Transmission.SelectedGear`, an enum mapped through the row's `values` table, and
 `HVAC_TEMPERATURE_SET` from the driver's VSS HVAC temperature actuator.
 
-Actuation development targets Databroker 0.7.2. The default mapping includes a single-seat HVAC temperature demo with a 16–28 °C range and 1 °C steps. The range and seat coverage describe the demo and must be adapted to the vehicle. A writable mapping uses `access: read_write` and must
+Actuation development targets Databroker 0.7.2. The default mapping includes a single-seat HVAC temperature demo with a 16–28 °C range and 1 °C steps. The range and seat coverage describe the demo and must be adapted to the vehicle. Requests outside the configured range return `INVALID_ARG`; in-range requests are rounded to the configured step. A writable mapping uses `access: read_write` and must
 refer to a VSS actuator served by a provider. For numeric mappings, the write uses
 `(AAOS value - offset) / scale`. Enum mappings reverse the `values` table, which must be
 one-to-one. Set `write_type` when the actuator's scalar type differs from the AAOS type.

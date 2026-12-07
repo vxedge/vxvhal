@@ -246,6 +246,9 @@ impl Property {
                 let min = f64::from(min);
                 let max = f64::from(max);
                 let step = f64::from(step);
+                if !(min..=max).contains(&value) {
+                    return None;
+                }
                 WriteNumber::Float((min + ((value - min) / step).round() * step).clamp(min, max))
             }
             (value, _, _, _) => value,
@@ -525,7 +528,7 @@ mod tests {
     }
 
     #[test]
-    fn hvac_demo_rounds_and_bounds_temperature() {
+    fn hvac_demo_rounds_in_range_and_rejects_out_of_range() {
         let mapping = default_mapping();
         let hvac = mapping
             .properties
@@ -533,9 +536,13 @@ mod tests {
             .find(|p| p.name == "HVAC_TEMPERATURE_SET")
             .unwrap();
         let mut value = vhal::VehiclePropValue::default();
-        for (requested, expected) in [(22.4, 22.0), (22.7, 23.0), (8.0, 16.0), (32.0, 28.0)] {
+        for (requested, expected) in [(16.0, 16.0), (22.4, 22.0), (22.7, 23.0), (28.0, 28.0)] {
             value.float_values = vec![requested];
             assert_eq!(hvac.to_actuation(&value), Some(TypedValue::Float(expected)));
+        }
+        for requested in [8.0, 32.0] {
+            value.float_values = vec![requested];
+            assert_eq!(hvac.to_actuation(&value), None);
         }
     }
 

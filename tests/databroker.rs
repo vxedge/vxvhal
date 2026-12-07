@@ -251,6 +251,16 @@ async fn hvac_write_reaches_provider_and_returns_on_property_stream() {
         vhal::StatusCode::NotAvailable as i32
     );
 
+    let mut out_of_range = get(HVAC);
+    let value = out_of_range.requests[0].value.as_mut().unwrap();
+    value.area_id = DRIVER;
+    value.float_values = vec![32.0];
+    let result = vhal.set_values(out_of_range).await.unwrap().into_inner();
+    assert_eq!(
+        result.results[0].status,
+        vhal::StatusCode::InvalidArg as i32
+    );
+
     let mut provider = ValClient::connect(addr).await.unwrap();
     let metadata = provider
         .list_metadata(kuksa::ListMetadataRequest {
