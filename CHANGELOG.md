@@ -16,6 +16,12 @@ All notable changes to this repo are documented here. Format follows
 
 ### Fixed
 
+- `SetValues` gives every request its own result. A failed write task returns
+  `INTERNAL_ERROR` for that request only, instead of failing the whole call and aborting the
+  other writes. Writes not started within a 10 s budget return `TRY_AGAIN` without being sent,
+  so a call ends before AAOS's 30 s timeout makes CarService retry a write still in flight.
+- The limit of 16 actuation requests in flight now applies across all `SetValues` calls, not
+  to each call.
 - Send stream and read timestamps from the bridge host's clock instead of the Databroker source
   time. After a restart that followed a broker disconnect, the AOSP proxy dropped values for
   quiet signals as outdated until they changed.

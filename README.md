@@ -26,7 +26,7 @@ sends them.
 | `StartPropertyValuesStream` | Converts databroker updates, with timestamps that only move forward; a slow reader may miss updates |
 | `Subscribe`, `Unsubscribe`, `UpdateSampleRate` | Accepted and recorded; updates are pushed as they arrive, the rate is not enforced |
 | `CheckHealth` | `OK` when the databroker answers |
-| `SetValues` | Forwards writable mappings through Databroker `Actuate`; read-only mappings return `ACCESS_DENIED`. Within a batch, writes to the same VSS signal are sent in order and independent signals run concurrently (up to 16). |
+| `SetValues` | Forwards writable mappings through Databroker `Actuate`; read-only mappings return `ACCESS_DENIED`. Within a batch, writes to the same VSS signal are sent in order and independent signals run concurrently, up to 16 writes in flight across all calls. |
 | Supported-value calls | Not used: no mapped property declares supported-value info |
 
 The default mapping (`mappings/default.yaml`) carries five properties: `PERF_VEHICLE_SPEED` from
@@ -43,7 +43,18 @@ The `type` and `write_type` fields accept `float`, `int32`, or `int64` for their
 
 `SetValues` reports whether Databroker accepted the request. When no provider serves the
 actuator, it returns `NOT_AVAILABLE`. The property stream reflects values the provider
-publishes.
+publishes. Each request gets its own result:
+
+| Status | Meaning |
+|---|---|
+| `OK` | Databroker accepted the request; the actuator may not have applied it yet |
+| `TRY_AGAIN` | Not sent, because the call's 10 s budget was spent; safe to retry |
+| `INTERNAL_ERROR` | Outcome unknown, for example a broker timeout: the write may have been applied |
+| `INVALID_ARG`, `ACCESS_DENIED`, `NOT_AVAILABLE` | Rejected by vxvhal or Databroker |
+
+A call starts no new write after 10 s, so it ends well before AAOS's 30 s request timeout, after
+which CarService would retry a write that may still be in flight. Confirm the outcome from the
+property stream.
 
 ## Limits
 
@@ -74,9 +85,12 @@ publishes.
   `TRY_AGAIN`.
 - A slow property-stream reader can fall behind the bounded broadcast buffer. Missed updates
   are skipped and logged; the stream does not replay them.
-- The 16-signal concurrency limit applies to each `SetValues` batch, not globally. Separate
-  batches are not serialized against each other, including writes to the same signal. A broker
-  timeout does not establish whether an actuator received or executed a command.
+- At most 16 actuation requests are in flight across all `SetValues` calls. Separate calls are
+  not serialized against each other, including writes to the same signal. A broker timeout or a
+  failed write task does not establish whether an actuator received or executed a command; it
+  returns `INTERNAL_ERROR`. A transport failure returns `NOT_AVAILABLE` even when the request
+  may already have reached the broker. When AAOS cancels a call, no further writes start and
+  writes in flight are abandoned with an unknown outcome.
 - Missing VSS paths are logged and omitted from the subscription. Reads of those properties
   return `NOT_AVAILABLE`, and available properties continue streaming. Paths are checked again
   whenever vxvhal resubscribes.
