@@ -66,6 +66,24 @@ jobs:
             cargo test --locked --test databroker -- --ignored
           fi
 
+  databroker-auth:
+    name: Databroker TLS and JWT (0.7.2)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - name: Install test tools
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler openssl python3
+      - uses: Swatinem/rust-cache@v2
+      - name: Run TLS and JWT integration test
+        run: |
+          image=ghcr.io/eclipse-kuksa/kuksa-databroker@sha256:27a134f15e3caf79156c72434123babb26e9b80bd5423434c85061d074f74658
+          container=$(podman create "$image")
+          trap 'podman rm "$container" >/dev/null' EXIT
+          podman cp "$container:/app/databroker" "$RUNNER_TEMP/databroker"
+          podman cp "$container:/vss_release_6.0.json" "$RUNNER_TEMP/vss.json"
+          scripts/test-databroker-auth.sh "$RUNNER_TEMP/databroker" "$RUNNER_TEMP/vss.json"
+
   container:
     name: Container (${{ matrix.target }})
     strategy:

@@ -44,7 +44,7 @@ The repository includes a separate integration test that creates a temporary
 test CA, broker certificate, and JWTs, starts a local TLS-enabled Databroker,
 and removes the temporary fixture on exit. It tests authenticated reads and
 stream updates, missing and invalid tokens, an untrusted CA, and token
-replacement. It requires `openssl`, `python3`, a compatible Databroker binary,
+replacement, and permitted and denied simulated actuation. It requires `openssl`, `python3`, a compatible Databroker binary,
 and a VSS JSON model:
 
 ```sh

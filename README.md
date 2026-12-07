@@ -178,8 +178,8 @@ cargo run --locked --release -- \
 ```
 
 Give the JWT read access to the mapped VSS signals and actuation permission only when writes
-are needed. The local TLS/JWT integration test covers authenticated reads and streams; it
-does not validate JWT-authorized actuation. Use a file readable by the
+are needed. The local TLS/JWT integration test covers authenticated reads, streams, and simulated
+actuation, including rejection when the token lacks actuation permission. Use a file readable by the
 vxvhal process and rotate it by atomically replacing it. Each new Databroker RPC
 reads the current file. A running subscription uses the credentials from when it
 opened and picks up the new token when it reconnects. TLS and the token apply to
