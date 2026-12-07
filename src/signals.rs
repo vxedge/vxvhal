@@ -225,6 +225,8 @@ impl Signals {
                             }
                         }
                     }
+                    // The last published values are no longer backed by a live subscription.
+                    self.publish_unavailable();
                 }
                 Err(status) => {
                     tracing::warn!(%status, ?paths, "cannot subscribe to the databroker")
@@ -283,6 +285,22 @@ impl Signals {
             // No receiver means no AAOS stream is open yet; nothing is lost that `get` cannot read.
             let _ = self.updates.send(vhal::VehiclePropValues { values });
         }
+    }
+
+    fn publish_unavailable(&self) {
+        let values = self
+            .by_path
+            .values()
+            .flatten()
+            .map(|property| vhal::VehiclePropValue {
+                prop: property.prop,
+                area_id: property.area,
+                timestamp: self.next_timestamp(property, None),
+                status: vhal::VehiclePropertyStatus::NotAvailableGeneral as i32,
+                ..Default::default()
+            })
+            .collect();
+        let _ = self.updates.send(vhal::VehiclePropValues { values });
     }
 
     fn to_value(
