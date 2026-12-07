@@ -24,6 +24,12 @@ All notable changes to this repo are documented here. Format follows
   within one subscription period of the last value, so the stale value stayed available.
 - Send a changed streamed value with a newer timestamp when its Databroker source time is
   unchanged; continuous-property clients dropped it as a duplicate.
+- A property stream that opens during a broker outage first receives every property still
+  unavailable. A stream opened after the single on-change report, such as the AOSP proxy
+  connecting to a vxvhal started without a broker, kept showing the last values.
+- `GetValues` returns `TRY_AGAIN` when it reads a value that differs from the one already
+  streamed with the same Databroker source time, instead of sending the older value with the
+  newer timestamp.
 - `GetValues` returns `TRY_AGAIN` instead of `NOT_AVAILABLE` when it reads a value older than
   one already streamed, so the caller reads again.
 - The local Databroker helper refuses to reuse an existing container and only removes a

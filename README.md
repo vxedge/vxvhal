@@ -53,20 +53,25 @@ publishes.
 - The pinned AOSP gRPC proxy translates server timestamps to guest elapsed time and uses
   them to reject out-of-order updates; it keeps that state when vxvhal restarts. The bridge
   rejects older Databroker timestamps per property and area, and sends timestamps from its own
-  host clock that only move forward, so values after a restart are not dropped as outdated.
-  A broker whose clock moves backwards can have updates rejected until it catches up, and a
-  host clock set backwards across a vxvhal restart can have values dropped by the proxy until
-  it catches up. A quiet signal can still be stale, and direct clients must not interpret these
-  server timestamps as Android elapsed time or as the Databroker source time. Production use
-  needs a guest-aware freshness strategy.
+  host clock that only move forward within one run. After a restart they continue from the
+  host clock, which avoids the proxy dropping values as outdated as long as that clock has not
+  moved backwards. A broker whose clock moves backwards can have updates rejected until it
+  catches up, and a host clock set backwards across a vxvhal restart can have values dropped
+  by the proxy until it catches up. A quiet signal can still be stale, and direct clients must
+  not interpret these server timestamps as Android elapsed time or as the Databroker source
+  time. Production use needs a guest-aware freshness strategy.
 - Broker request deadlines and HTTP/2 keepalive bound some failures. While the Databroker
   subscription is down, including when vxvhal starts without a reachable broker, every mapped
-  property is reported unavailable once; continuous properties are reported again on each
-  retry, every second, because CarService drops a continuous event that arrives within about
-  0.95 of the subscribed period after the previous one. An otherwise healthy but silent signal
-  has no freshness timeout.
+  property is reported unavailable once, and a property stream that opens during the outage
+  first receives every property still unavailable. Continuous properties are reported again
+  after each failed retry, at least a second apart (the retry delay plus the time the attempt
+  takes), because CarService drops a continuous event that arrives within about 0.95 of the
+  subscribed period after the previous one; each continuous subscriber receives these repeated
+  events. An otherwise healthy but silent signal has no freshness timeout.
 - On the stream, a changed value that carries the same Databroker source time as the previous
-  one is sent with a newer timestamp; a `GetValues` read never moves the timestamp that way.
+  one is sent with a newer timestamp. A `GetValues` read never moves the timestamp that way:
+  a read that differs from the value already sent with the same source time returns
+  `TRY_AGAIN`.
 - A slow property-stream reader can fall behind the bounded broadcast buffer. Missed updates
   are skipped and logged; the stream does not replay them.
 - The 16-signal concurrency limit applies to each `SetValues` batch, not globally. Separate
