@@ -12,4 +12,4 @@ Kuksa databroker. In Kuksa's terms it is a consumer, not a provider. Rust: tonic
   and the VSS path from the databroker's VSS release. Units convert as `value * scale + offset`.
 - Timestamps sent on the stream only move forward per property and area: Android's proxy drops older ones.
 - `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` and `cargo deny check`
-  pass before every push. The databroker test runs with `VXVHAL_TEST_DATABROKER=$(scripts/databroker.sh)`.
+  pass before every push. The databroker test runs with `KUKSA_ANDROID_VHAL_TEST_DATABROKER=$(scripts/databroker.sh)`.

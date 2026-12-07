@@ -119,8 +119,7 @@ For an AAOS guest, bind to an address the guest can reach. The
 `vxvhal --help` lists options and defaults; `vxvhal --version` prints the version.
 The `KUKSA_ANDROID_VHAL_*` environment variables configure the server.
 Command-line flags take precedence over environment variables and built-in defaults.
-The former `VXVHAL_*` environment names are no longer read: update existing
-deployments, scripts, and tests to use the new names when upgrading.
+Update deployment, script, and test configuration to use these names when upgrading.
 With `--json`, the server emits one JSON object on stdout after its listener is
 bound, for example `{"event":"listening","listen":"127.0.0.1:9300"}`. This
 reports listener readiness, not Databroker connectivity. Diagnostics go to stderr.
