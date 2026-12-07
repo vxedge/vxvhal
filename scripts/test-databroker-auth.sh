@@ -32,7 +32,7 @@ from pathlib import Path
 p=Path(sys.argv[1])
 def b64(data):
     return base64.urlsafe_b64encode(data).rstrip(b"=")
-for name, scope in (("read", "read"), ("provide", "provide")):
+for name, scope in (("read", "read"), ("provide", "provide"), ("actuate", "actuate")):
     now=int(time.time())
     claims=dict(iss="vxvhal-test", aud=["kuksa.val"], sub=name, iat=now, nbf=now-5, exp=now+3600, scope=scope)
     data=b".".join(b64(json.dumps(x).encode()) for x in ({"alg":"RS256","typ":"JWT"}, claims))

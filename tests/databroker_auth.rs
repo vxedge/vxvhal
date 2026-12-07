@@ -1,4 +1,4 @@
-//! Live read and subscription checks against a TLS- and JWT-enabled Databroker.
+//! Live read, subscription, and actuation checks against a TLS- and JWT-enabled Databroker.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -10,7 +10,7 @@ use vxvhal::signals::{SignalError, Signals};
 
 #[tokio::test]
 #[ignore = "requires a TLS/JWT test broker and fixtures"]
-async fn authenticated_reads_and_streams_use_the_current_token() {
+async fn authenticated_reads_streams_and_actuation_use_the_current_token() {
     let addr = std::env::var("KUKSA_ANDROID_VHAL_TEST_SECURE_DATABROKER")
         .expect("set KUKSA_ANDROID_VHAL_TEST_SECURE_DATABROKER to a TLS/JWT test broker");
     let fixture = PathBuf::from(
@@ -121,5 +121,84 @@ async fn authenticated_reads_and_streams_use_the_current_token() {
     std::fs::write(&token_file, valid).unwrap();
     assert!(signals.get(speed).await.unwrap().is_some());
     subscriber.abort();
+
+    let hvac = mapping
+        .properties
+        .iter()
+        .find(|property| property.name == "HVAC_TEMPERATURE_SET")
+        .unwrap();
+    let (sender, receiver) = tokio::sync::mpsc::channel(4);
+    sender
+        .send(kuksa::OpenProviderStreamRequest {
+            action: Some(
+                kuksa::open_provider_stream_request::Action::ProvideActuationRequest(
+                    kuksa::ProvideActuationRequest {
+                        actuator_identifiers: vec![kuksa::SignalId {
+                            signal: Some(kuksa::signal_id::Signal::Path(hvac.vss.clone())),
+                        }],
+                    },
+                ),
+            ),
+        })
+        .await
+        .unwrap();
+    let mut request = tonic::Request::new(tokio_stream::wrappers::ReceiverStream::new(receiver));
+    request.metadata_mut().insert(
+        "authorization",
+        format!("Bearer {}", producer.trim()).parse().unwrap(),
+    );
+    let mut provider = producer_client
+        .open_provider_stream(request)
+        .await
+        .unwrap()
+        .into_inner();
+    let response = tokio::time::timeout(Duration::from_secs(5), provider.message())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        response.action,
+        Some(kuksa::open_provider_stream_response::Action::ProvideActuationResponse(_))
+    ));
+
+    let denied = signals
+        .actuate(hvac, kuksa::value::TypedValue::Float(22.0))
+        .await
+        .unwrap_err();
+    assert_eq!(denied.code(), tonic::Code::PermissionDenied);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(250), provider.message())
+            .await
+            .is_err()
+    );
+
+    std::fs::write(
+        &token_file,
+        std::fs::read(fixture.join("actuate.token")).unwrap(),
+    )
+    .unwrap();
+    signals
+        .actuate(hvac, kuksa::value::TypedValue::Float(22.0))
+        .await
+        .unwrap();
+    let response = tokio::time::timeout(Duration::from_secs(5), provider.message())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let Some(kuksa::open_provider_stream_response::Action::BatchActuateStreamRequest(batch)) =
+        response.action
+    else {
+        panic!("expected an actuation request");
+    };
+    assert_eq!(
+        batch.actuate_requests[0]
+            .value
+            .as_ref()
+            .unwrap()
+            .typed_value,
+        Some(kuksa::value::TypedValue::Float(22.0))
+    );
     std::fs::remove_file(token_file).unwrap();
 }
