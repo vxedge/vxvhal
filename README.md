@@ -53,6 +53,8 @@ publishes.
   return `NOT_AVAILABLE`, and available properties continue streaming. Paths are checked again
   whenever vxvhal resubscribes.
 - Sample rates are not enforced, including for the three properties declared continuous.
+- Non-finite or out-of-range values, and 64-bit integers too large for exact floating-point
+  conversion, are rejected. A previously reported value may remain available.
 
 ## What it is not
 
