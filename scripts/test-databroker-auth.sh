@@ -42,9 +42,15 @@ PY
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 "$broker" --address 127.0.0.1 --port "$port" --tls-cert "$fixture/server.pem" --tls-private-key "$fixture/server.key" --jwt-public-key "$fixture/jwt.pub" --vss "$vss" > "$fixture/broker.log" 2>&1 &
 pid=$!
+ready=false
 for attempt in {1..50}; do
-  if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then break; fi
+  if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then ready=true; break; fi
   if ! kill -0 "$pid"; then cat "$fixture/broker.log"; exit 1; fi
   sleep 0.1
 done
+if [[ "$ready" != true ]]; then
+  echo "Databroker did not become ready" >&2
+  cat "$fixture/broker.log" >&2
+  exit 1
+fi
 KUKSA_ANDROID_VHAL_TEST_SECURE_DATABROKER="https://127.0.0.1:$port" KUKSA_ANDROID_VHAL_TEST_AUTH_FIXTURE="$fixture" timeout 60s cargo test --locked --test databroker_auth -- --ignored --nocapture

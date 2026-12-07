@@ -17,5 +17,5 @@ the test receives through the VHAL stream and reads back.
 The [default mapping](../../mappings/default.yaml) describes a single driver-seat
 demo zone with a 16–28 °C range and 1 °C steps. A vehicle integration must
 configure its actual seats, temperature range, and actuator provider.
-The AAOS CarService write is tracked in
-[issue #12](https://github.com/vxedge/vxvhal/issues/12).
+The [Cuttlefish notes](../../docs/aaos-cuttlefish.md) record an AAOS CarService write
+and readback with a simulated provider.

@@ -77,6 +77,7 @@ fn version_help_and_usage_errors() {
     assert!(help.status.success());
     let text = String::from_utf8(help.stdout).unwrap();
     assert!(text.contains("--json"));
+    assert!(text.contains("127.0.0.1:9300"));
     assert!(text.contains("completions"));
     assert!(text.contains("man"));
 

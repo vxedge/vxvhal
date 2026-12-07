@@ -15,6 +15,16 @@ use crate::pb::vhal;
 
 /// How long to wait before resubscribing after the databroker drops or refuses the stream.
 const RESUBSCRIBE_AFTER: Duration = Duration::from_secs(1);
+/// Bound individual broker calls without imposing a deadline on an established stream.
+const RPC_TIMEOUT: Duration = Duration::from_secs(2);
+
+async fn bounded_rpc<T>(
+    call: impl std::future::Future<Output = Result<T, tonic::Status>>,
+) -> Result<T, tonic::Status> {
+    tokio::time::timeout(RPC_TIMEOUT, call)
+        .await
+        .map_err(|_| tonic::Status::deadline_exceeded("Databroker request timed out"))?
+}
 
 /// The databroker connection and the update fan-out shared by every gRPC call.
 #[derive(Clone)]
@@ -57,7 +67,10 @@ impl Signals {
     ) -> Result<Self, SignalError> {
         let mut endpoint = Endpoint::from_shared(databroker.to_string())
             .map_err(|_| SignalError::Address(databroker.to_string()))?
-            .connect_timeout(Duration::from_secs(2));
+            .connect_timeout(Duration::from_secs(2))
+            .http2_keep_alive_interval(Duration::from_secs(30))
+            .keep_alive_timeout(Duration::from_secs(10))
+            .keep_alive_while_idle(true);
         match endpoint.uri().scheme_str() {
             Some("https") => {
                 let tls = match ca_pem {
@@ -126,16 +139,12 @@ impl Signals {
                 signal: Some(kuksa::signal_id::Signal::Path(property.vss.clone())),
             }],
         };
-        let response = match self
-            .client
-            .clone()
-            .get_values(self.request(request).await?)
-            .await
-        {
-            Ok(response) => response.into_inner(),
-            Err(status) if status.code() == tonic::Code::NotFound => return Ok(None),
-            Err(status) => return Err(status.into()),
-        };
+        let response =
+            match bounded_rpc(self.client.clone().get_values(self.request(request).await?)).await {
+                Ok(response) => response.into_inner(),
+                Err(status) if status.code() == tonic::Code::NotFound => return Ok(None),
+                Err(status) => return Err(status.into()),
+            };
         Ok(response
             .data_points
             .first()
@@ -158,9 +167,7 @@ impl Signals {
                 }),
             })
             .await?;
-        tokio::time::timeout(Duration::from_secs(2), self.client.clone().actuate(request))
-            .await
-            .map_err(|_| tonic::Status::deadline_exceeded("Databroker actuation timed out"))??;
+        bounded_rpc(self.client.clone().actuate(request)).await?;
         Ok(())
     }
 
@@ -169,7 +176,9 @@ impl Signals {
         let Ok(request) = self.request(kuksa::GetServerInfoRequest {}).await else {
             return false;
         };
-        self.client.clone().get_server_info(request).await.is_ok()
+        bounded_rpc(self.client.clone().get_server_info(request))
+            .await
+            .is_ok()
     }
 
     /// Follows the databroker until the process ends, resubscribing after any failure.
@@ -199,7 +208,7 @@ impl Signals {
                     .subscribe(self.request(request).await?)
                     .await
             };
-            match subscription.await {
+            match bounded_rpc(subscription).await {
                 Ok(response) => {
                     tracing::info!(signals = paths.len(), "subscribed to the databroker");
                     let mut stream = response.into_inner();
@@ -232,15 +241,16 @@ impl Signals {
         let mut client = self.client.clone();
         let mut paths = Vec::new();
         for path in self.by_path.keys() {
-            let response = client
-                .list_metadata(
+            let response = bounded_rpc(
+                client.list_metadata(
                     self.request(kuksa::ListMetadataRequest {
                         root: path.clone(),
                         filter: String::new(),
                     })
                     .await?,
-                )
-                .await;
+                ),
+            )
+            .await;
             let exists = match response {
                 Ok(response) => response
                     .into_inner()
@@ -307,4 +317,25 @@ fn now_ns() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod timeout_tests {
+    use super::Signals;
+
+    #[tokio::test]
+    async fn health_check_returns_when_broker_stalls() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (_connection, _) = listener.accept().await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let signals = Signals::new(&format!("http://{address}"), &[]).unwrap();
+        let result = tokio::time::timeout(std::time::Duration::from_secs(4), signals.healthy())
+            .await
+            .expect("health check should have a deadline");
+        assert!(!result);
+        server.abort();
+    }
 }
