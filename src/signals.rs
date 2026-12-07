@@ -190,6 +190,44 @@ impl Signals {
         self.updates.subscribe()
     }
 
+    /// Updates for a new AAOS stream: first the properties last reported unavailable, then every
+    /// later update. An outage is reported once to on-change properties, so a stream that opens
+    /// after that report, such as the proxy connecting to a vxvhal that started without a
+    /// broker, would otherwise keep showing their last values.
+    pub fn open_stream(
+        &self,
+    ) -> (
+        Option<vhal::VehiclePropValues>,
+        broadcast::Receiver<vhal::VehiclePropValues>,
+    ) {
+        // Subscribe first: a value published after the snapshot then follows it on the stream,
+        // and a value published before it has already cleared the property from the snapshot.
+        let updates = self.updates.subscribe();
+        (self.still_unavailable(), updates)
+    }
+
+    /// Every mapped property whose last report was unavailable, with that report's timestamp,
+    /// so a later value still carries a newer one.
+    fn still_unavailable(&self) -> Option<vhal::VehiclePropValues> {
+        let last = self.last_ts.lock().expect("timestamp map lock");
+        let values: Vec<_> = self
+            .by_path
+            .values()
+            .flatten()
+            .filter_map(|property| {
+                let state = last.get(&(property.prop, property.area))?;
+                state.unavailable.then(|| vhal::VehiclePropValue {
+                    prop: property.prop,
+                    area_id: property.area,
+                    timestamp: state.emitted,
+                    status: vhal::VehiclePropertyStatus::NotAvailableGeneral as i32,
+                    ..Default::default()
+                })
+            })
+            .collect();
+        (!values.is_empty()).then_some(vhal::VehiclePropValues { values })
+    }
+
     /// The current value of `property`, read from the databroker now. `Ok(None)` when the
     /// signal is absent, has no value yet, or has a value that does not convert.
     /// [`SignalError::Outdated`] when a newer value was already sent, so the caller can retry.
@@ -427,10 +465,15 @@ impl Signals {
             }
             // The stream delivers in order, so a changed value with the same source time is newer;
             // the proxy and CarService would drop it if it reused the previous timestamp. A read
-            // can finish after a newer streamed value, so it never moves the timestamp here.
-            let changed = origin == Origin::Stream && state.value.as_ref() != Some(value);
-            if source == previous && !state.unavailable && !changed {
-                return Ok(state.emitted);
+            // can finish after a newer streamed value, so a read that differs from the value
+            // already sent is not trusted: the caller reads again.
+            let changed = state.value.as_ref() != Some(value);
+            if source == previous && !state.unavailable {
+                match (changed, origin) {
+                    (false, _) => return Ok(state.emitted),
+                    (true, Origin::Read) => return Err(Rejected::Outdated),
+                    (true, Origin::Stream) => {}
+                }
             }
         }
         let next = state.emitted.checked_add(1).ok_or(Rejected::Invalid)?;
@@ -552,11 +595,48 @@ mod timeout_tests {
             )
             .unwrap();
         assert!(changed.timestamp > first.timestamp);
-        // A slow read of the earlier value must not look newer than the streamed one.
+        // A slow read of the earlier value must not be sent with the streamed value's timestamp.
+        assert_eq!(
+            signals.to_value(property, &point(100, TypedValue::Float(36.0)), Origin::Read),
+            Err(Rejected::Outdated)
+        );
+        // A read of the streamed value is the same update.
         let read = signals
-            .to_value(property, &point(100, TypedValue::Float(36.0)), Origin::Read)
+            .to_value(property, &point(100, TypedValue::Float(72.0)), Origin::Read)
             .unwrap();
         assert_eq!(read.timestamp, changed.timestamp);
+    }
+
+    #[tokio::test]
+    async fn a_stream_opened_during_an_outage_hears_about_it() {
+        let mapping = Mapping::parse(include_str!("../mappings/default.yaml")).unwrap();
+        let property = speed(&mapping);
+        let signals = Signals::new("http://127.0.0.1:1", &mapping.properties).unwrap();
+        let (snapshot, _) = signals.open_stream();
+        assert!(snapshot.is_none(), "nothing to replay before any outage");
+        // The first report reaches every property, but no stream is open to receive it.
+        signals.publish_unavailable(Scope::All);
+        let (snapshot, mut updates) = signals.open_stream();
+        let snapshot = snapshot.expect("the outage is replayed").values;
+        assert_eq!(snapshot.len(), mapping.properties.len());
+        let unavailable = vhal::VehiclePropertyStatus::NotAvailableGeneral as i32;
+        assert!(snapshot.iter().all(|v| v.status == unavailable));
+        // Replaying does not move timestamps, so the next value is still newer.
+        let replayed = snapshot.iter().find(|v| v.prop == property.prop).unwrap();
+        let value = signals
+            .to_value(
+                property,
+                &point(100, TypedValue::Float(36.0)),
+                Origin::Stream,
+            )
+            .unwrap();
+        assert!(value.timestamp > replayed.timestamp);
+        assert!(updates.try_recv().is_err(), "the snapshot is not broadcast");
+        // A recovered property is no longer replayed.
+        let (snapshot, _) = signals.open_stream();
+        let snapshot = snapshot.unwrap().values;
+        assert_eq!(snapshot.len(), mapping.properties.len() - 1);
+        assert!(snapshot.iter().all(|v| v.prop != property.prop));
     }
 
     fn speed(mapping: &Mapping) -> &Property {

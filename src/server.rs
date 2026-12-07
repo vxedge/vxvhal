@@ -249,14 +249,17 @@ impl VehicleServer for Vhal {
         &self,
         _: Request<()>,
     ) -> Result<Response<Self::StartPropertyValuesStreamStream>, Status> {
+        // Properties already reported unavailable come first, for a stream opened mid-outage.
+        let (unavailable, updates) = self.signals.open_stream();
         // A slow reader that falls behind skips the values it missed; the next ones still flow.
-        let stream = BroadcastStream::new(self.signals.subscribe()).filter_map(|result| match result {
+        let updates = BroadcastStream::new(updates).filter_map(|result| match result {
             Ok(values) => Some(Ok(values)),
             Err(error) => {
                 tracing::warn!(%error, "property stream reader fell behind; updates were skipped");
                 None
             }
         });
+        let stream = tokio_stream::iter(unavailable.map(Ok)).chain(updates);
         Ok(Response::new(Box::pin(stream)))
     }
 
