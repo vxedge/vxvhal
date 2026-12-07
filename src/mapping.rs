@@ -272,25 +272,31 @@ impl Property {
         }
     }
 
-    /// The AAOS value for a VSS value, or `None` when the VSS value is not a number.
+    /// The AAOS value for a VSS value, or `None` if it cannot be converted safely.
     pub fn convert(&self, value: &TypedValue, timestamp_ns: i64) -> Option<vhal::VehiclePropValue> {
         let x = match value {
             TypedValue::Float(v) => f64::from(*v),
             TypedValue::Double(v) => *v,
             TypedValue::Int32(v) => f64::from(*v),
-            TypedValue::Int64(v) => *v as f64,
+            TypedValue::Int64(v) if v.unsigned_abs() <= (1 << 53) => *v as f64,
             TypedValue::Uint32(v) => f64::from(*v),
-            TypedValue::Uint64(v) => *v as f64,
+            TypedValue::Uint64(v) if *v <= (1 << 53) => *v as f64,
             _ => return None,
         };
+        if !x.is_finite() {
+            return None;
+        }
         let y = if self.values.is_empty() {
             x * self.scale + self.offset
         } else {
-            if x.fract() != 0.0 {
+            if x.fract() != 0.0 || x < i64::MIN as f64 || x >= -(i64::MIN as f64) {
                 return None;
             }
             *self.values.get(&(x as i64))? as f64
         };
+        if !y.is_finite() {
+            return None;
+        }
         let mut out = vhal::VehiclePropValue {
             timestamp: timestamp_ns,
             area_id: self.area,
@@ -299,9 +305,16 @@ impl Property {
             ..Default::default()
         };
         match self.value_type {
-            ValueType::Float => out.float_values = vec![y as f32],
-            ValueType::Int32 => out.int32_values = vec![y.round() as i32],
-            ValueType::Int64 => out.int64_values = vec![y.round() as i64],
+            ValueType::Float if (y as f32).is_finite() => out.float_values = vec![y as f32],
+            ValueType::Int32
+                if y.round() >= f64::from(i32::MIN) && y.round() <= f64::from(i32::MAX) =>
+            {
+                out.int32_values = vec![y.round() as i32];
+            }
+            ValueType::Int64 if y.round() >= i64::MIN as f64 && y.round() < -(i64::MIN as f64) => {
+                out.int64_values = vec![y.round() as i64];
+            }
+            _ => return None,
         }
         Some(out)
     }
@@ -389,6 +402,23 @@ mod tests {
                 .convert(&TypedValue::String("fast".into()), 0)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn non_finite_and_out_of_range_values_are_not_reported_as_available() {
+        let mut property = default_mapping().properties[0].clone();
+        for value in [f64::NAN, f64::INFINITY, f64::MAX] {
+            assert!(property.convert(&TypedValue::Double(value), 0).is_none());
+        }
+        property.scale = 1.0;
+        property.value_type = super::ValueType::Int32;
+        assert!(
+            property
+                .convert(&TypedValue::Double(f64::from(i32::MAX) + 1.0), 0)
+                .is_none()
+        );
+        property.value_type = super::ValueType::Int64;
+        assert!(property.convert(&TypedValue::Uint64(u64::MAX), 0).is_none());
     }
 
     #[test]
