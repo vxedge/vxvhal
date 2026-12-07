@@ -50,9 +50,12 @@ publishes.
 - The VehicleServer listener has no TLS or authentication and defaults to `127.0.0.1:9300`.
   Expose it only on an isolated network. Any client that can reach it can request writes using
   the bridge’s Databroker permissions, including those granted by an actuation-capable token.
-- Databroker Unix-epoch timestamps are forwarded and older values are clamped to the last
-  timestamp. The AOSP VHAL contract uses elapsed nanoseconds since boot; clock domains and
-  stale values need a guest-aware solution before production use.
+- The pinned AOSP gRPC proxy translates server timestamps to guest elapsed time and uses
+  them to reject out-of-order updates. The bridge rejects older Databroker timestamps per
+  property and area; timestamps may be advanced to signal disconnect and recovery. A broker
+  whose clock moves backwards can therefore have updates rejected until it catches up. A quiet
+  signal can still be stale, and direct clients must not interpret these server timestamps as
+  Android elapsed time. Production use needs a guest-aware freshness strategy.
 - Broker request deadlines and HTTP/2 keepalive bound some failures. A detected subscription
   loss sends unavailable updates; an otherwise healthy but silent signal has no freshness timeout.
 - Missing VSS paths are logged and omitted from the subscription. Reads of those properties

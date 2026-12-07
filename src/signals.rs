@@ -35,7 +35,14 @@ pub struct Signals {
     updates: broadcast::Sender<vhal::VehiclePropValues>,
     /// The last timestamp sent per (prop, area). Android's proxy drops a value whose timestamp
     /// is older than the last one it saw, so timestamps must only move forward.
-    last_ts: Arc<Mutex<HashMap<(i32, i32), i64>>>,
+    last_ts: Arc<Mutex<HashMap<(i32, i32), TimestampState>>>,
+}
+
+#[derive(Default)]
+struct TimestampState {
+    source: Option<i64>,
+    emitted: i64,
+    unavailable: bool,
 }
 
 /// Why the databroker could not answer.
@@ -295,7 +302,7 @@ impl Signals {
             .map(|property| vhal::VehiclePropValue {
                 prop: property.prop,
                 area_id: property.area,
-                timestamp: self.next_timestamp(property, None),
+                timestamp: self.unavailable_timestamp(property),
                 status: vhal::VehiclePropertyStatus::NotAvailableGeneral as i32,
                 ..Default::default()
             })
@@ -309,24 +316,51 @@ impl Signals {
         dp: &kuksa::Datapoint,
     ) -> Option<vhal::VehiclePropValue> {
         let typed = dp.value.as_ref()?.typed_value.as_ref()?;
-        let ts = self.next_timestamp(property, dp.timestamp.as_ref());
-        property.convert(typed, ts)
+        // Invalid values must not advance the ordering state.
+        let mut value = property.convert(typed, 0)?;
+        value.timestamp = self.value_timestamp(property, dp.timestamp.as_ref())?;
+        Some(value)
     }
 
-    fn next_timestamp(&self, property: &Property, ts: Option<&prost_types::Timestamp>) -> i64 {
-        let ns = ts
-            .map(|t| {
+    fn value_timestamp(
+        &self,
+        property: &Property,
+        ts: Option<&prost_types::Timestamp>,
+    ) -> Option<i64> {
+        let source = match ts {
+            Some(t) if (0..1_000_000_000).contains(&t.nanos) => Some(
                 t.seconds
-                    .saturating_mul(1_000_000_000)
-                    .saturating_add(i64::from(t.nanos))
-            })
-            .unwrap_or_else(now_ns);
+                    .checked_mul(1_000_000_000)?
+                    .checked_add(i64::from(t.nanos))?,
+            ),
+            Some(_) => return None,
+            None => None,
+        };
         let mut last = self.last_ts.lock().expect("timestamp map lock");
-        let entry = last.entry((property.prop, property.area)).or_insert(0);
-        // The same datapoint read twice keeps its timestamp; anything older moves forward.
-        let out = if ns >= *entry { ns } else { *entry };
-        *entry = out;
-        out
+        let state = last.entry((property.prop, property.area)).or_default();
+        if let (Some(source), Some(previous)) = (source, state.source) {
+            if source < previous {
+                return None;
+            }
+            if source == previous && !state.unavailable {
+                return Some(state.emitted);
+            }
+        }
+        let next = state.emitted.checked_add(1)?;
+        state.emitted = source.unwrap_or_else(now_ns).max(next);
+        if source.is_some() {
+            state.source = source;
+        }
+        state.unavailable = false;
+        Some(state.emitted)
+    }
+
+    fn unavailable_timestamp(&self, property: &Property) -> i64 {
+        let mut last = self.last_ts.lock().expect("timestamp map lock");
+        let state = last.entry((property.prop, property.area)).or_default();
+        state.emitted = now_ns().max(state.emitted.saturating_add(1));
+        state.unavailable = true;
+        state.emitted
     }
 }
 
@@ -340,6 +374,58 @@ fn now_ns() -> i64 {
 #[cfg(test)]
 mod timeout_tests {
     use super::Signals;
+    use crate::mapping::Mapping;
+    use crate::pb::kuksa::{Datapoint, Value, value::TypedValue};
+
+    #[tokio::test]
+    async fn timestamps_reject_old_values_and_recover_after_disconnect() {
+        let mapping = Mapping::parse(include_str!("../mappings/default.yaml")).unwrap();
+        let property = mapping
+            .properties
+            .iter()
+            .find(|p| p.vss == "Vehicle.Speed")
+            .unwrap();
+        let signals = Signals::new("http://127.0.0.1:55555", &mapping.properties).unwrap();
+        let point = |seconds, value| Datapoint {
+            timestamp: Some(prost_types::Timestamp { seconds, nanos: 0 }),
+            value: Some(Value {
+                typed_value: Some(value),
+            }),
+        };
+        let first = signals
+            .to_value(property, &point(100, TypedValue::Float(36.0)))
+            .unwrap();
+        let duplicate = signals
+            .to_value(property, &point(100, TypedValue::Float(36.0)))
+            .unwrap();
+        assert_eq!(first.timestamp, duplicate.timestamp);
+        assert!(
+            signals
+                .to_value(property, &point(99, TypedValue::Float(72.0)))
+                .is_none()
+        );
+        // An invalid value with a newer timestamp cannot suppress a valid update.
+        assert!(
+            signals
+                .to_value(property, &point(200, TypedValue::String("invalid".into())))
+                .is_none()
+        );
+        let newer = signals
+            .to_value(property, &point(101, TypedValue::Float(72.0)))
+            .unwrap();
+        assert!(newer.timestamp > first.timestamp);
+        let unavailable = signals.unavailable_timestamp(property);
+        assert!(unavailable > newer.timestamp);
+        let recovered = signals
+            .to_value(property, &point(101, TypedValue::Float(72.0)))
+            .unwrap();
+        assert!(recovered.timestamp > unavailable);
+        assert!(
+            signals
+                .to_value(property, &point(100, TypedValue::Float(36.0)))
+                .is_none()
+        );
+    }
 
     #[tokio::test]
     async fn health_check_returns_when_broker_stalls() {
