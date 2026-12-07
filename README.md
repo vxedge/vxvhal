@@ -53,8 +53,8 @@ publishes.
 - Databroker Unix-epoch timestamps are forwarded and older values are clamped to the last
   timestamp. The AOSP VHAL contract uses elapsed nanoseconds since boot; clock domains and
   stale values need a guest-aware solution before production use.
-- Broker request deadlines and HTTP/2 keepalive bound some failures, but a disconnected or
-  silent stream does not currently mark the last value unavailable.
+- Broker request deadlines and HTTP/2 keepalive bound some failures. A detected subscription
+  loss sends unavailable updates; an otherwise healthy but silent signal has no freshness timeout.
 - Missing VSS paths are logged and omitted from the subscription. Reads of those properties
   return `NOT_AVAILABLE`, and available properties continue streaming. Paths are checked again
   whenever vxvhal resubscribes.

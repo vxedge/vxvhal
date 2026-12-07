@@ -20,6 +20,8 @@ use vxvhal::server::Vhal;
 use vxvhal::signals::Signals;
 
 const SPEED: i32 = 0x1160_0207;
+// These two tests publish different speed values to the same shared broker.
+static SPEED_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn databroker() -> String {
     std::env::var("KUKSA_ANDROID_VHAL_TEST_DATABROKER")
@@ -43,6 +45,75 @@ async fn publish(kuksa: &mut ValClient<Channel>, path: &str, km_h: f32) {
         .expect("publish to the databroker");
 }
 
+fn broker_proxy(
+    listener: tokio::net::TcpListener,
+    upstream: String,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            let (mut client, _) = listener.accept().await.unwrap();
+            let mut broker = tokio::net::TcpStream::connect(&upstream).await.unwrap();
+            let _ = tokio::io::copy_bidirectional(&mut client, &mut broker).await;
+        }
+    })
+}
+
+#[tokio::test]
+#[ignore = "requires KUKSA_ANDROID_VHAL_TEST_DATABROKER"]
+async fn broker_disconnect_marks_stream_unavailable_and_recovers() {
+    let _speed_test = SPEED_TEST_LOCK.lock().await;
+    let addr = databroker();
+    let upstream = addr
+        .strip_prefix("http://")
+        .expect("an HTTP broker address");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let local = listener.local_addr().unwrap();
+    let proxy = broker_proxy(listener, upstream.to_owned());
+    let mapping = Mapping::parse(include_str!("../mappings/default.yaml")).unwrap();
+    let signals = Signals::new(&format!("http://{local}"), &mapping.properties).unwrap();
+    let mut updates = signals.subscribe();
+    let task = tokio::spawn(signals.run());
+    let mut broker = ValClient::connect(addr.clone()).await.unwrap();
+
+    async fn wait_for_status(
+        updates: &mut tokio::sync::broadcast::Receiver<vhal::VehiclePropValues>,
+        status: vhal::VehiclePropertyStatus,
+    ) {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                let batch = updates.recv().await.unwrap();
+                if batch
+                    .values
+                    .iter()
+                    .any(|value| value.prop == SPEED && value.status == status as i32)
+                {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("expected property status did not arrive");
+    }
+
+    // Wait for the subscription before dropping its connection.
+    publish(&mut broker, "Vehicle.Speed", 72.0).await;
+    wait_for_status(&mut updates, vhal::VehiclePropertyStatus::Available).await;
+    proxy.abort();
+    let _ = proxy.await;
+    wait_for_status(
+        &mut updates,
+        vhal::VehiclePropertyStatus::NotAvailableGeneral,
+    )
+    .await;
+
+    let listener = tokio::net::TcpListener::bind(local).await.unwrap();
+    let proxy = broker_proxy(listener, upstream.to_owned());
+    publish(&mut broker, "Vehicle.Speed", 36.0).await;
+    wait_for_status(&mut updates, vhal::VehiclePropertyStatus::Available).await;
+    proxy.abort();
+    task.abort();
+}
+
 fn get(prop: i32) -> vhal::VehiclePropValueRequests {
     vhal::VehiclePropValueRequests {
         requests: vec![vhal::VehiclePropValueRequest {
@@ -59,6 +130,7 @@ fn get(prop: i32) -> vhal::VehiclePropValueRequests {
 #[tokio::test]
 #[ignore = "requires KUKSA_ANDROID_VHAL_TEST_DATABROKER"]
 async fn a_published_vss_speed_reaches_the_vhal_api_converted() {
+    let _speed_test = SPEED_TEST_LOCK.lock().await;
     let addr = databroker();
     check_vhal(&addr, false).await;
     check_vhal(&addr, true).await;
