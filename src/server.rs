@@ -203,13 +203,17 @@ impl VehicleServer for Vhal {
             return Ok(Response::new(status(vhal::StatusCode::InvalidArg)));
         };
         let areas = if options.area_ids.is_empty() {
-            vec![0]
+            self.properties
+                .keys()
+                .filter_map(|(prop, area)| (*prop == options.prop_id).then_some(*area))
+                .collect::<Vec<_>>()
         } else {
             options.area_ids
         };
-        if areas
-            .iter()
-            .any(|a| self.property(options.prop_id, *a).is_none())
+        if areas.is_empty()
+            || areas
+                .iter()
+                .any(|a| self.property(options.prop_id, *a).is_none())
         {
             return Ok(Response::new(status(vhal::StatusCode::InvalidArg)));
         }
@@ -288,5 +292,50 @@ mod actuation_tests {
         ] {
             assert_eq!(actuation_status(grpc), vhal);
         }
+    }
+}
+
+#[cfg(test)]
+mod subscription_tests {
+    use super::{Signals, Vhal, vhal, vhal::vehicle_server_server::VehicleServer};
+    use crate::mapping::Mapping;
+
+    #[tokio::test]
+    async fn empty_areas_subscribe_to_all_mapped_areas() {
+        let mapping = Mapping::parse(
+            "properties:\n  - {name: Left, prop: 123, area: 1, vss: A, type: float, change_mode: on_change}\n  - {name: Right, prop: 123, area: 2, vss: B, type: float, change_mode: on_change}",
+        )
+        .unwrap();
+        let signals = Signals::new("http://127.0.0.1:55555", &mapping.properties).unwrap();
+        let service = Vhal::new(mapping.index(), signals);
+        let request = vhal::SubscribeRequest {
+            options: Some(vhal::SubscribeOptions {
+                prop_id: 123,
+                ..Default::default()
+            }),
+        };
+        let result = service
+            .subscribe(tonic::Request::new(request))
+            .await
+            .unwrap();
+        assert_eq!(result.into_inner().status_code, vhal::StatusCode::Ok as i32);
+        let unknown = vhal::SubscribeRequest {
+            options: Some(vhal::SubscribeOptions {
+                prop_id: 999,
+                ..Default::default()
+            }),
+        };
+        let result = service
+            .subscribe(tonic::Request::new(unknown))
+            .await
+            .unwrap();
+        assert_eq!(
+            result.into_inner().status_code,
+            vhal::StatusCode::InvalidArg as i32
+        );
+        let subscriptions = service.subscribed.lock().unwrap();
+        assert!(subscriptions.contains(&(123, 1)));
+        assert!(subscriptions.contains(&(123, 2)));
+        assert_eq!(subscriptions.len(), 2);
     }
 }
