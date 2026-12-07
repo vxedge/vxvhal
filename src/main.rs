@@ -23,23 +23,31 @@ struct Args {
     #[arg(long)]
     json: bool,
     /// Address to serve the VehicleServer on.
-    #[arg(long, env = "VXVHAL_LISTEN", default_value = "0.0.0.0:9300")]
+    #[arg(
+        long,
+        env = "KUKSA_ANDROID_VHAL_LISTEN",
+        default_value = "0.0.0.0:9300"
+    )]
     listen: std::net::SocketAddr,
     /// The Kuksa databroker (kuksa.val.v2).
     #[arg(
         long,
-        env = "VXVHAL_DATABROKER",
+        env = "KUKSA_ANDROID_VHAL_DATABROKER",
         default_value = "http://127.0.0.1:55555"
     )]
     databroker: String,
     /// PEM CA certificate for the Databroker HTTPS endpoint.
-    #[arg(long, env = "VXVHAL_DATABROKER_CA")]
+    #[arg(long, env = "KUKSA_ANDROID_VHAL_DATABROKER_CA")]
     databroker_ca: Option<PathBuf>,
     /// File containing the Databroker JWT bearer token.
-    #[arg(long, env = "VXVHAL_DATABROKER_TOKEN_FILE")]
+    #[arg(long, env = "KUKSA_ANDROID_VHAL_DATABROKER_TOKEN_FILE")]
     databroker_token_file: Option<PathBuf>,
     /// The VSS-to-AAOS mapping table.
-    #[arg(long, env = "VXVHAL_MAPPING", default_value = "mappings/default.yaml")]
+    #[arg(
+        long,
+        env = "KUKSA_ANDROID_VHAL_MAPPING",
+        default_value = "mappings/default.yaml"
+    )]
     mapping: PathBuf,
     #[command(subcommand)]
     command: Option<Command>,

@@ -2,7 +2,79 @@ use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 
 fn cli() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_vxvhal"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_vxvhal"));
+    for suffix in [
+        "LISTEN",
+        "DATABROKER",
+        "DATABROKER_CA",
+        "DATABROKER_TOKEN_FILE",
+        "MAPPING",
+    ] {
+        command.env_remove(format!("VXVHAL_{suffix}"));
+        command.env_remove(format!("KUKSA_ANDROID_VHAL_{suffix}"));
+    }
+    command
+}
+
+#[test]
+fn configuration_precedence_is_cli_then_environment() {
+    let canonical = cli()
+        .env("VXVHAL_MAPPING", "/missing-legacy")
+        .env("KUKSA_ANDROID_VHAL_MAPPING", "/missing-canonical")
+        .output()
+        .unwrap();
+    assert_eq!(canonical.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&canonical.stderr).contains("/missing-canonical"));
+
+    let flag = cli()
+        .env("VXVHAL_MAPPING", "/missing-legacy")
+        .env("KUKSA_ANDROID_VHAL_MAPPING", "/missing-canonical")
+        .args(["--mapping", "/missing-cli"])
+        .output()
+        .unwrap();
+    assert_eq!(flag.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&flag.stderr).contains("/missing-cli"));
+}
+
+#[test]
+fn legacy_listen_is_no_longer_read() {
+    let output = cli()
+        .env("VXVHAL_LISTEN", "invalid-address")
+        .env("KUKSA_ANDROID_VHAL_MAPPING", "/missing-canonical")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("/missing-canonical"));
+}
+
+#[test]
+fn new_security_and_connection_environment_names_are_used() {
+    let ca = cli()
+        .env("KUKSA_ANDROID_VHAL_DATABROKER_CA", "/missing-ca")
+        .output()
+        .unwrap();
+    assert_eq!(ca.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&ca.stderr).contains("cannot read Databroker CA"));
+
+    let token = cli()
+        .env("KUKSA_ANDROID_VHAL_DATABROKER_TOKEN_FILE", "/test-token")
+        .output()
+        .unwrap();
+    assert_eq!(token.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&token.stderr).contains("require an https:// endpoint"));
+
+    let listen = cli()
+        .env("KUKSA_ANDROID_VHAL_LISTEN", "invalid-address")
+        .output()
+        .unwrap();
+    assert_eq!(listen.status.code(), Some(2));
+
+    let broker = cli()
+        .env("KUKSA_ANDROID_VHAL_DATABROKER", "not-a-broker-url")
+        .output()
+        .unwrap();
+    assert_eq!(broker.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&broker.stderr).contains("invalid databroker address"));
 }
 
 #[test]
@@ -50,7 +122,11 @@ fn generated_documentation_matches_cli() {
     );
     let man = cli().arg("man").output().unwrap();
     assert!(man.status.success());
-    assert!(String::from_utf8(man.stdout).unwrap().contains("VXVHAL"));
+    assert!(
+        String::from_utf8(man.stdout)
+            .unwrap()
+            .contains("KUKSA_ANDROID_VHAL")
+    );
 }
 
 #[test]

@@ -47,4 +47,4 @@ for attempt in {1..50}; do
   if ! kill -0 "$pid"; then cat "$fixture/broker.log"; exit 1; fi
   sleep 0.1
 done
-VXVHAL_TEST_SECURE_DATABROKER="https://127.0.0.1:$port" VXVHAL_TEST_AUTH_FIXTURE="$fixture" timeout 60s cargo test --locked --test databroker_auth -- --ignored --nocapture
+KUKSA_ANDROID_VHAL_TEST_SECURE_DATABROKER="https://127.0.0.1:$port" KUKSA_ANDROID_VHAL_TEST_AUTH_FIXTURE="$fixture" timeout 60s cargo test --locked --test databroker_auth -- --ignored --nocapture

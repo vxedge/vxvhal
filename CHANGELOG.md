@@ -8,6 +8,9 @@ All notable changes to this repo are documented here. Format follows
 
 ### Changed
 
+- **Breaking:** replace the `VXVHAL_*` environment variables with
+  `KUKSA_ANDROID_VHAL_*` throughout the server, tests and scripts. Existing
+  deployments must update their configuration when upgrading.
 - Mark Databroker and TLS/JWT integration tests as ignored unless explicitly selected, so a
   normal test run cannot report a skipped live test as passed.
 

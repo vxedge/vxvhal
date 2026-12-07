@@ -80,15 +80,15 @@ examples:
 ```bash
 (
   set -e
-  export VXVHAL_TEST_DATABROKER_IMAGE=ghcr.io/eclipse-kuksa/kuksa-databroker@sha256:27a134f15e3caf79156c72434123babb26e9b80bd5423434c85061d074f74658
+  export KUKSA_ANDROID_VHAL_TEST_DATABROKER_IMAGE=ghcr.io/eclipse-kuksa/kuksa-databroker@sha256:27a134f15e3caf79156c72434123babb26e9b80bd5423434c85061d074f74658
   endpoint=$(scripts/databroker.sh)
   trap 'scripts/databroker.sh stop' EXIT
-  VXVHAL_TEST_DATABROKER="$endpoint" cargo test --locked --test databroker -- --ignored --nocapture
+  KUKSA_ANDROID_VHAL_TEST_DATABROKER="$endpoint" cargo test --locked --test databroker -- --ignored --nocapture
 )
 ```
 
 All three integration tests should pass. If port 55556 is in use, set
-`VXVHAL_TEST_PORT` before starting the broker. The block removes the test
+`KUKSA_ANDROID_VHAL_TEST_PORT` before starting the broker. The block removes the test
 container when it exits. The broker has authorization disabled for this local
 test; the connection is bound to loopback.
 
@@ -117,6 +117,10 @@ For an AAOS guest, bind to an address the guest can reach. The
 [Cuttlefish walkthrough](docs/aaos-cuttlefish.md) covers the proxy setup.
 
 `vxvhal --help` lists options and defaults; `vxvhal --version` prints the version.
+The `KUKSA_ANDROID_VHAL_*` environment variables configure the server.
+Command-line flags take precedence over environment variables and built-in defaults.
+The former `VXVHAL_*` environment names are no longer read: update existing
+deployments, scripts, and tests to use the new names when upgrading.
 With `--json`, the server emits one JSON object on stdout after its listener is
 bound, for example `{"event":"listening","listen":"127.0.0.1:9300"}`. This
 reports listener readiness, not Databroker connectivity. Diagnostics go to stderr.
@@ -143,7 +147,7 @@ podman build --tag vxvhal --file Containerfile .
 
 The container includes the default mapping. Its Databroker URL defaults to
 `http://127.0.0.1:55555` inside the container's network namespace. Share a
-network namespace with the broker or set `VXVHAL_DATABROKER` to a reachable URL.
+network namespace with the broker or set `KUKSA_ANDROID_VHAL_DATABROKER` to a reachable URL.
 
 ### Connect to a TLS-enabled Databroker
 
@@ -168,7 +172,7 @@ the Databroker connection. See [Limits](#limits) for the AAOS-facing listener.
 
 ```
 cargo test                                   # unit tests; live broker tests are ignored
-export VXVHAL_TEST_DATABROKER=$(scripts/databroker.sh)
+export KUKSA_ANDROID_VHAL_TEST_DATABROKER=$(scripts/databroker.sh)
 cargo test --test databroker -- --ignored    # against the pinned Kuksa databroker 0.7.2
 scripts/databroker.sh stop
 ```
