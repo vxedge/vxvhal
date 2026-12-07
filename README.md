@@ -77,9 +77,12 @@ publishes.
 
 ## Quickstart
 
-On Linux, install Rust through rustup, `protoc`, and Podman. The pinned Rust
+On Linux, install Rust through rustup, `protoc`, and Podman or Docker. The pinned Rust
 toolchain is selected automatically from the repository root. The quickstart
 uses Databroker 0.7.2 and its VSS model in the published image.
+
+The helper uses Podman by default. To use Docker, export
+`KUKSA_ANDROID_VHAL_TEST_CONTAINER_ENGINE=docker` before starting and stopping the helper.
 
 First confirm that the container name `vxvhal-test-databroker` is available.
 From the repository root, start a broker on loopback port 55556 and run both

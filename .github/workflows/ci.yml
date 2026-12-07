@@ -66,6 +66,24 @@ jobs:
             cargo test --locked --test databroker -- --ignored
           fi
 
+  databroker-docker:
+    name: Databroker with Docker (0.7.2)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - name: Install protoc
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
+      - uses: Swatinem/rust-cache@v2
+      - name: Run live integration tests with Docker
+        env:
+          KUKSA_ANDROID_VHAL_TEST_CONTAINER_ENGINE: docker
+        run: |
+          endpoint=$(scripts/databroker.sh)
+          trap 'scripts/databroker.sh stop' EXIT
+          test -n "$endpoint"
+          KUKSA_ANDROID_VHAL_TEST_DATABROKER="$endpoint" cargo test --locked --test databroker -- --ignored
+
   databroker-auth:
     name: Databroker TLS and JWT (0.7.2)
     runs-on: ubuntu-latest
