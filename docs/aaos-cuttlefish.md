@@ -14,7 +14,7 @@ VSS signals from a Kuksa databroker. No Android image is rebuilt.
 | Host tools | `cuttlefish-base` 1.57.13, the build's own host package |
 | Launch | `launch_cvd --daemon --enable_vhal_proxy_server=true --start_webrtc=false --gpu_mode=guest_swiftshader --cpus=4 --memory_mb=6144` |
 | vxvhal | 0.1.0 before its release, `mappings/default.yaml`, serving `192.168.98.1:9300` |
-| Databroker | Kuksa 0.7.1, the image `scripts/databroker.sh` pins |
+| Databroker | Kuksa 0.7.1, used for this historical run |
 
 The guest's Vehicle HAL took its property configs from vxvhal: it refused subscriptions to properties vxvhal does
 not map, such as `GEAR_SELECTION`. Values were published with the Kuksa CLI and read in the guest with
