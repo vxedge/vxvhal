@@ -67,22 +67,33 @@ jobs:
           fi
 
   container:
-    runs-on: ubuntu-latest
+    name: Container (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.99.1
         with:
-          targets: x86_64-unknown-linux-musl
+          targets: ${{ matrix.target }}
       - name: Install protoc and the musl C compiler
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler musl-tools
       - uses: Swatinem/rust-cache@v2
       - name: Build static payload
         env:
+          TARGET: ${{ matrix.target }}
           CC_x86_64_unknown_linux_musl: musl-gcc
-        run: cargo build --locked --release --target x86_64-unknown-linux-musl
+          CC_aarch64_unknown_linux_musl: musl-gcc
+        run: cargo build --locked --release --target "$TARGET"
       - name: Build and smoke-test the OCI image
         run: |
-          podman build --tag vxvhal-ci --file Containerfile .
+          podman build --build-arg TARGET=${{ matrix.target }} --tag vxvhal-ci --file Containerfile .
           test "$(podman image inspect --format '{{.Config.User}}' vxvhal-ci)" = '65532:65532'
           container=$(podman run --detach --network none vxvhal-ci)
           trap 'podman logs "$container"; podman rm --force "$container" >/dev/null' EXIT

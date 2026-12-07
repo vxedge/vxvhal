@@ -5,7 +5,11 @@
 # The databroker defaults to the same node (127.0.0.1:55555): place the vehicle's signal plane on the
 # node that runs vxvhal, as a gateway ECU hosts both, or override KUKSA_ANDROID_VHAL_DATABROKER.
 FROM scratch
-COPY target/x86_64-unknown-linux-musl/release/vxvhal /vxvhal
+ARG TARGET=x86_64-unknown-linux-musl
+ARG SOURCE=https://github.com/vxedge/vxvhal
+LABEL org.opencontainers.image.source=$SOURCE \
+      org.opencontainers.image.licenses=Apache-2.0
+COPY target/${TARGET}/release/vxvhal /vxvhal
 COPY mappings/default.yaml /etc/vxvhal/mapping.yaml
 ENV KUKSA_ANDROID_VHAL_MAPPING=/etc/vxvhal/mapping.yaml
 USER 65532:65532
