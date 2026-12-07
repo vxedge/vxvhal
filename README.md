@@ -157,6 +157,8 @@ namespace. Set `KUKSA_ANDROID_VHAL_LISTEN=0.0.0.0:9300` explicitly when a guest 
 reach it, and restrict access to that network. Its Databroker URL defaults to
 `http://127.0.0.1:55555` inside the container's network namespace. Share a
 network namespace with the broker or set `KUKSA_ANDROID_VHAL_DATABROKER` to a reachable URL.
+The container runs as UID and GID 65532. Any mounted mapping, CA certificate, or token file
+must be readable by that identity; protect token files from other users as appropriate.
 
 ### Connect to a TLS-enabled Databroker
 
