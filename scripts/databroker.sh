@@ -4,9 +4,9 @@
 #   ./scripts/databroker.sh stop     remove only a labeled test container
 set -euo pipefail
 
-image=${KUKSA_ANDROID_VHAL_TEST_DATABROKER_IMAGE-${VXVHAL_TEST_DATABROKER_IMAGE-ghcr.io/eclipse-kuksa/kuksa-databroker@sha256:27a134f15e3caf79156c72434123babb26e9b80bd5423434c85061d074f74658}}
+image=${KUKSA_ANDROID_VHAL_TEST_DATABROKER_IMAGE-ghcr.io/eclipse-kuksa/kuksa-databroker@sha256:27a134f15e3caf79156c72434123babb26e9b80bd5423434c85061d074f74658}
 name=vxvhal-test-databroker
-port=${KUKSA_ANDROID_VHAL_TEST_PORT-${VXVHAL_TEST_PORT-55556}}
+port=${KUKSA_ANDROID_VHAL_TEST_PORT-55556}
 label=io.vxedge.vxvhal.test-databroker
 
 if [ "$#" -eq 1 ] && [ "$1" = stop ]; then

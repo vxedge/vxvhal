@@ -17,14 +17,7 @@ fn cli() -> Command {
 }
 
 #[test]
-fn configuration_precedence_is_cli_then_new_then_legacy() {
-    let legacy = cli()
-        .env("VXVHAL_MAPPING", "/missing-legacy")
-        .output()
-        .unwrap();
-    assert_eq!(legacy.status.code(), Some(3));
-    assert!(String::from_utf8_lossy(&legacy.stderr).contains("/missing-legacy"));
-
+fn configuration_precedence_is_cli_then_environment() {
     let canonical = cli()
         .env("VXVHAL_MAPPING", "/missing-legacy")
         .env("KUKSA_ANDROID_VHAL_MAPPING", "/missing-canonical")
@@ -44,13 +37,44 @@ fn configuration_precedence_is_cli_then_new_then_legacy() {
 }
 
 #[test]
-fn invalid_legacy_listen_is_a_usage_error() {
+fn legacy_listen_is_no_longer_read() {
     let output = cli()
         .env("VXVHAL_LISTEN", "invalid-address")
+        .env("KUKSA_ANDROID_VHAL_MAPPING", "/missing-canonical")
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("VXVHAL_LISTEN"));
+    assert_eq!(output.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("/missing-canonical"));
+}
+
+#[test]
+fn new_security_and_connection_environment_names_are_used() {
+    let ca = cli()
+        .env("KUKSA_ANDROID_VHAL_DATABROKER_CA", "/missing-ca")
+        .output()
+        .unwrap();
+    assert_eq!(ca.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&ca.stderr).contains("cannot read Databroker CA"));
+
+    let token = cli()
+        .env("KUKSA_ANDROID_VHAL_DATABROKER_TOKEN_FILE", "/test-token")
+        .output()
+        .unwrap();
+    assert_eq!(token.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&token.stderr).contains("require an https:// endpoint"));
+
+    let listen = cli()
+        .env("KUKSA_ANDROID_VHAL_LISTEN", "invalid-address")
+        .output()
+        .unwrap();
+    assert_eq!(listen.status.code(), Some(2));
+
+    let broker = cli()
+        .env("KUKSA_ANDROID_VHAL_DATABROKER", "not-a-broker-url")
+        .output()
+        .unwrap();
+    assert_eq!(broker.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&broker.stderr).contains("invalid databroker address"));
 }
 
 #[test]

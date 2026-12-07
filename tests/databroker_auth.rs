@@ -11,14 +11,10 @@ use vxvhal::signals::{SignalError, Signals};
 #[tokio::test]
 #[ignore = "requires a TLS/JWT test broker and fixtures"]
 async fn authenticated_reads_and_streams_use_the_current_token() {
-    let addr = match std::env::var("KUKSA_ANDROID_VHAL_TEST_SECURE_DATABROKER") {
-        Err(std::env::VarError::NotPresent) => std::env::var("VXVHAL_TEST_SECURE_DATABROKER"),
-        value => value,
-    }
-    .expect("set KUKSA_ANDROID_VHAL_TEST_SECURE_DATABROKER to a TLS/JWT test broker");
+    let addr = std::env::var("KUKSA_ANDROID_VHAL_TEST_SECURE_DATABROKER")
+        .expect("set KUKSA_ANDROID_VHAL_TEST_SECURE_DATABROKER to a TLS/JWT test broker");
     let fixture = PathBuf::from(
         std::env::var_os("KUKSA_ANDROID_VHAL_TEST_AUTH_FIXTURE")
-            .or_else(|| std::env::var_os("VXVHAL_TEST_AUTH_FIXTURE"))
             .expect("set KUKSA_ANDROID_VHAL_TEST_AUTH_FIXTURE"),
     );
     let ca = std::fs::read(fixture.join("ca.pem")).unwrap();

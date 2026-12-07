@@ -22,11 +22,8 @@ use vxvhal::signals::Signals;
 const SPEED: i32 = 0x1160_0207;
 
 fn databroker() -> String {
-    match std::env::var("KUKSA_ANDROID_VHAL_TEST_DATABROKER") {
-        Err(std::env::VarError::NotPresent) => std::env::var("VXVHAL_TEST_DATABROKER"),
-        value => value,
-    }
-    .expect("set KUKSA_ANDROID_VHAL_TEST_DATABROKER to a live broker")
+    std::env::var("KUKSA_ANDROID_VHAL_TEST_DATABROKER")
+        .expect("set KUKSA_ANDROID_VHAL_TEST_DATABROKER to a live broker")
 }
 
 async fn publish(kuksa: &mut ValClient<Channel>, path: &str, km_h: f32) {

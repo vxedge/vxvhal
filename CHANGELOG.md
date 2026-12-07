@@ -8,8 +8,9 @@ All notable changes to this repo are documented here. Format follows
 
 ### Changed
 
-- Use `KUKSA_ANDROID_VHAL_*` configuration names, with `VXVHAL_*` supported as
-  legacy aliases. CLI flags override the new names, which override legacy names.
+- **Breaking:** replace the `VXVHAL_*` environment variables with
+  `KUKSA_ANDROID_VHAL_*` throughout the server, tests and scripts. Existing
+  deployments must update their configuration when upgrading.
 - Mark Databroker and TLS/JWT integration tests as ignored unless explicitly selected, so a
   normal test run cannot report a skipped live test as passed.
 

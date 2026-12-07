@@ -117,10 +117,10 @@ For an AAOS guest, bind to an address the guest can reach. The
 [Cuttlefish walkthrough](docs/aaos-cuttlefish.md) covers the proxy setup.
 
 `vxvhal --help` lists options and defaults; `vxvhal --version` prints the version.
-The `KUKSA_ANDROID_VHAL_*` environment variables configure the server. Legacy
-`VXVHAL_*` names remain supported: command-line flags take precedence, followed by
-the new variable, then its legacy counterpart, and finally the built-in default.
-The same new-before-legacy precedence applies to the example and test scripts.
+The `KUKSA_ANDROID_VHAL_*` environment variables configure the server.
+Command-line flags take precedence over environment variables and built-in defaults.
+The former `VXVHAL_*` environment names are no longer read: update existing
+deployments, scripts, and tests to use the new names when upgrading.
 With `--json`, the server emits one JSON object on stdout after its listener is
 bound, for example `{"event":"listening","listen":"127.0.0.1:9300"}`. This
 reports listener readiness, not Databroker connectivity. Diagnostics go to stderr.

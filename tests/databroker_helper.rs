@@ -52,7 +52,7 @@ esac
 }
 
 #[test]
-fn image_and_port_prefer_new_names_and_fall_back_to_legacy() {
+fn image_and_port_use_only_new_names() {
     let (_, calls) = run_helper_with_env(
         &[],
         "",
@@ -62,8 +62,8 @@ fn image_and_port_prefer_new_names_and_fall_back_to_legacy() {
             ("VXVHAL_TEST_PORT", "1111"),
         ],
     );
-    assert!(calls.contains("legacy-image --insecure"));
-    assert!(calls.contains("127.0.0.1:1111:55555"));
+    assert!(!calls.contains("legacy-image"));
+    assert!(calls.contains("127.0.0.1:55556:55555"));
 
     let (_, calls) = run_helper_with_env(
         &[],

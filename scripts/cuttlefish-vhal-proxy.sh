@@ -13,7 +13,7 @@
 # address is logged and not served.
 #
 # Environment: KUKSA_ANDROID_VHAL_BIN (default: vxvhal on PATH),
-# KUKSA_ANDROID_VHAL_DATABROKER, KUKSA_ANDROID_VHAL_MAPPING. Legacy VXVHAL_* variables work too.
+# KUKSA_ANDROID_VHAL_DATABROKER, KUKSA_ANDROID_VHAL_MAPPING.
 set -euo pipefail
 
 config_dir=${1:?config dir}
@@ -21,9 +21,9 @@ eth_addr=${2:?eth address}
 vsock_addr=${3:-}
 
 echo "vxvhal shim: config $config_dir ignored; serving $eth_addr; not serving $vsock_addr" >&2
-binary=${KUKSA_ANDROID_VHAL_BIN-${VXVHAL_BIN-vxvhal}}
-broker=${KUKSA_ANDROID_VHAL_DATABROKER-${VXVHAL_DATABROKER-http://127.0.0.1:55555}}
-mapping=${KUKSA_ANDROID_VHAL_MAPPING-${VXVHAL_MAPPING-}}
+binary=${KUKSA_ANDROID_VHAL_BIN-vxvhal}
+broker=${KUKSA_ANDROID_VHAL_DATABROKER-http://127.0.0.1:55555}
+mapping=${KUKSA_ANDROID_VHAL_MAPPING-}
 : "${mapping:?set KUKSA_ANDROID_VHAL_MAPPING to a mapping file}"
 exec "$binary" \
     --listen "$eth_addr" \

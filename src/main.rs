@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSource};
+use clap::{CommandFactory, Parser, Subcommand};
 use clap_complete::{Shell, generate};
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
@@ -63,46 +63,7 @@ enum Command {
 
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
-    let matches = Args::command().get_matches();
-    let mut args = Args::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
-    // CLI flags and the new environment variables take precedence over legacy variables.
-    let fallback = |id: &str, legacy: &str| {
-        if matches
-            .value_source(id)
-            .is_none_or(|source| source == ValueSource::DefaultValue)
-        {
-            std::env::var_os(legacy)
-        } else {
-            None
-        }
-    };
-    if let Some(value) = fallback("listen", "VXVHAL_LISTEN") {
-        args.listen = value.to_string_lossy().parse().unwrap_or_else(|error| {
-            clap::Error::raw(
-                clap::error::ErrorKind::ValueValidation,
-                format!("invalid VXVHAL_LISTEN: {error}"),
-            )
-            .exit()
-        });
-    }
-    if let Some(value) = fallback("databroker", "VXVHAL_DATABROKER") {
-        args.databroker = value.into_string().unwrap_or_else(|_| {
-            clap::Error::raw(
-                clap::error::ErrorKind::InvalidUtf8,
-                "invalid VXVHAL_DATABROKER",
-            )
-            .exit()
-        });
-    }
-    if let Some(value) = fallback("databroker_ca", "VXVHAL_DATABROKER_CA") {
-        args.databroker_ca = Some(value.into());
-    }
-    if let Some(value) = fallback("databroker_token_file", "VXVHAL_DATABROKER_TOKEN_FILE") {
-        args.databroker_token_file = Some(value.into());
-    }
-    if let Some(value) = fallback("mapping", "VXVHAL_MAPPING") {
-        args.mapping = value.into();
-    }
+    let args = Args::parse();
     if let Err(error) = run(args).await {
         eprintln!("vxvhal: {error}");
         return std::process::ExitCode::from(3);
