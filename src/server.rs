@@ -12,7 +12,7 @@ use tonic::{Request, Response, Status};
 
 use crate::mapping::{Access, Property};
 use crate::pb::vhal::{self, vehicle_server_server::VehicleServer};
-use crate::signals::Signals;
+use crate::signals::{SignalError, Signals};
 
 type Stream_<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send + 'static>>;
 
@@ -175,6 +175,11 @@ impl VehicleServer for Vhal {
             results.push(match self.signals.get(property).await {
                 Ok(Some(value)) => result(r.request_id, vhal::StatusCode::Ok, Some(value)),
                 Ok(None) => result(r.request_id, vhal::StatusCode::NotAvailable, None),
+                // A newer value was already streamed; the caller reads again.
+                Err(SignalError::Outdated) => {
+                    tracing::debug!(property = %property.name, "get raced a newer stream value");
+                    result(r.request_id, vhal::StatusCode::TryAgain, None)
+                }
                 Err(e) => {
                     tracing::warn!(error = %e, property = %property.name, "get failed");
                     result(r.request_id, vhal::StatusCode::TryAgain, None)
