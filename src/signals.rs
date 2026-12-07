@@ -9,7 +9,7 @@ use tokio::sync::broadcast;
 use tonic::Request;
 use tonic::transport::{Certificate, Channel, ClientTlsConfig, Endpoint};
 
-use crate::mapping::Property;
+use crate::mapping::{ChangeMode, Property};
 use crate::pb::kuksa::{self, val_client::ValClient};
 use crate::pb::vhal;
 
@@ -45,6 +45,48 @@ struct TimestampState {
     source: Option<i64>,
     emitted: i64,
     unavailable: bool,
+    /// The last value sent, before its timestamp was set.
+    value: Option<vhal::VehiclePropValue>,
+}
+
+/// Where a Databroker datapoint came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Origin {
+    /// The subscription stream, which delivers values in order.
+    Stream,
+    /// A `GetValues` read, which can finish after a newer streamed value.
+    Read,
+}
+
+/// Which properties an unavailability report covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scope {
+    All,
+    Continuous,
+}
+
+/// Whether the current broker outage has been reported for every property.
+///
+/// CarService drops a continuous-property event that arrives within about one subscription
+/// period of the previous one, including an UNAVAILABLE event. Continuous properties therefore
+/// hear about an outage again on every retry; on-change properties hear about it once.
+#[derive(Debug, Default)]
+struct Outage {
+    reported: bool,
+}
+
+impl Outage {
+    fn next_scope(&mut self) -> Scope {
+        if std::mem::replace(&mut self.reported, true) {
+            Scope::Continuous
+        } else {
+            Scope::All
+        }
+    }
+
+    fn live(&mut self) {
+        self.reported = false;
+    }
 }
 
 /// Why a Databroker datapoint is not forwarded.
@@ -174,7 +216,7 @@ impl Signals {
         property: &Property,
         dp: Option<&kuksa::Datapoint>,
     ) -> Result<Option<vhal::VehiclePropValue>, SignalError> {
-        match dp.map(|dp| self.to_value(property, dp)) {
+        match dp.map(|dp| self.to_value(property, dp, Origin::Read)) {
             Some(Ok(value)) => Ok(Some(value)),
             None | Some(Err(Rejected::Invalid)) => Ok(None),
             Some(Err(Rejected::Outdated)) => Err(SignalError::Outdated),
@@ -214,15 +256,19 @@ impl Signals {
     /// Follows the databroker until the process ends, resubscribing after any failure.
     pub async fn run(self) {
         let mut missing = HashSet::new();
+        // Starts unreported, so a vxvhal started without a reachable broker reports it too.
+        let mut outage = Outage::default();
         loop {
             let paths = match self.available_paths(&mut missing).await {
                 Ok(paths) if !paths.is_empty() => paths,
                 Ok(_) => {
+                    self.publish_unavailable(outage.next_scope());
                     tokio::time::sleep(RESUBSCRIBE_AFTER).await;
                     continue;
                 }
                 Err(status) => {
                     tracing::warn!(%status, "cannot check databroker metadata");
+                    self.publish_unavailable(outage.next_scope());
                     tokio::time::sleep(RESUBSCRIBE_AFTER).await;
                     continue;
                 }
@@ -241,6 +287,7 @@ impl Signals {
             match bounded_rpc(subscription).await {
                 Ok(response) => {
                     tracing::info!(signals = paths.len(), "subscribed to the databroker");
+                    outage.live();
                     let mut stream = response.into_inner();
                     loop {
                         match stream.message().await {
@@ -255,13 +302,13 @@ impl Signals {
                             }
                         }
                     }
-                    // The last published values are no longer backed by a live subscription.
-                    self.publish_unavailable();
                 }
                 Err(status) => {
                     tracing::warn!(%status, ?paths, "cannot subscribe to the databroker")
                 }
             }
+            // The last published values are no longer backed by a live subscription.
+            self.publish_unavailable(outage.next_scope());
             tokio::time::sleep(RESUBSCRIBE_AFTER).await;
         }
     }
@@ -306,7 +353,7 @@ impl Signals {
         let mut values = Vec::new();
         for (path, dp) in &update.entries {
             for property in self.by_path.get(path).into_iter().flatten() {
-                if let Ok(v) = self.to_value(property, dp) {
+                if let Ok(v) = self.to_value(property, dp, Origin::Stream) {
                     values.push(v);
                 }
             }
@@ -317,11 +364,14 @@ impl Signals {
         }
     }
 
-    fn publish_unavailable(&self) {
-        let values = self
+    fn publish_unavailable(&self, scope: Scope) {
+        let values: Vec<_> = self
             .by_path
             .values()
             .flatten()
+            .filter(|property| {
+                scope == Scope::All || property.change_mode == ChangeMode::Continuous
+            })
             .map(|property| vhal::VehiclePropValue {
                 prop: property.prop,
                 area_id: property.area,
@@ -330,13 +380,16 @@ impl Signals {
                 ..Default::default()
             })
             .collect();
-        let _ = self.updates.send(vhal::VehiclePropValues { values });
+        if !values.is_empty() {
+            let _ = self.updates.send(vhal::VehiclePropValues { values });
+        }
     }
 
     fn to_value(
         &self,
         property: &Property,
         dp: &kuksa::Datapoint,
+        origin: Origin,
     ) -> Result<vhal::VehiclePropValue, Rejected> {
         let typed = dp
             .value
@@ -345,7 +398,7 @@ impl Signals {
             .ok_or(Rejected::Invalid)?;
         // Invalid values must not advance the ordering state.
         let mut value = property.convert(typed, 0).ok_or(Rejected::Invalid)?;
-        value.timestamp = self.value_timestamp(property, dp.timestamp.as_ref())?;
+        value.timestamp = self.value_timestamp(property, dp.timestamp.as_ref(), origin, &value)?;
         Ok(value)
     }
 
@@ -353,6 +406,8 @@ impl Signals {
         &self,
         property: &Property,
         ts: Option<&prost_types::Timestamp>,
+        origin: Origin,
+        value: &vhal::VehiclePropValue,
     ) -> Result<i64, Rejected> {
         let source = match ts {
             Some(t) if (0..1_000_000_000).contains(&t.nanos) => Some(
@@ -370,7 +425,11 @@ impl Signals {
             if source < previous {
                 return Err(Rejected::Outdated);
             }
-            if source == previous && !state.unavailable {
+            // The stream delivers in order, so a changed value with the same source time is newer;
+            // the proxy and CarService would drop it if it reused the previous timestamp. A read
+            // can finish after a newer streamed value, so it never moves the timestamp here.
+            let changed = origin == Origin::Stream && state.value.as_ref() != Some(value);
+            if source == previous && !state.unavailable && !changed {
                 return Ok(state.emitted);
             }
         }
@@ -383,6 +442,7 @@ impl Signals {
             state.source = source;
         }
         state.unavailable = false;
+        state.value = Some(value.clone());
         Ok(state.emitted)
     }
 
@@ -404,9 +464,100 @@ fn now_ns() -> i64 {
 
 #[cfg(test)]
 mod timeout_tests {
-    use super::{Rejected, SignalError, Signals};
-    use crate::mapping::{Mapping, Property};
+    use super::{Origin, Outage, Rejected, Scope, SignalError, Signals};
+    use crate::mapping::{ChangeMode, Mapping, Property};
     use crate::pb::kuksa::{Datapoint, Value, value::TypedValue};
+    use crate::pb::vhal;
+
+    #[test]
+    fn an_outage_reaches_every_property_once_then_repeats_for_continuous_ones() {
+        let mut outage = Outage::default();
+        assert_eq!(outage.next_scope(), Scope::All);
+        assert_eq!(outage.next_scope(), Scope::Continuous);
+        assert_eq!(outage.next_scope(), Scope::Continuous);
+        outage.live();
+        assert_eq!(outage.next_scope(), Scope::All);
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_broker_is_reported_until_continuous_clients_can_see_it() {
+        let mapping = Mapping::parse(include_str!("../mappings/default.yaml")).unwrap();
+        // Nothing listens on port 1, so every attempt fails at once.
+        let signals = Signals::new("http://127.0.0.1:1", &mapping.properties).unwrap();
+        let mut updates = signals.subscribe();
+        let task = tokio::spawn(signals.run());
+        let mut next = async || {
+            tokio::time::timeout(std::time::Duration::from_secs(5), updates.recv())
+                .await
+                .expect("no unavailability report")
+                .unwrap()
+                .values
+        };
+        let unavailable = vhal::VehiclePropertyStatus::NotAvailableGeneral as i32;
+        let first = next().await;
+        assert_eq!(first.len(), mapping.properties.len());
+        assert!(first.iter().all(|v| v.status == unavailable));
+        let repeated = next().await;
+        let continuous = |prop| {
+            mapping
+                .properties
+                .iter()
+                .any(|p| p.prop == prop && p.change_mode == ChangeMode::Continuous)
+        };
+        assert_eq!(
+            repeated.len(),
+            mapping
+                .properties
+                .iter()
+                .filter(|p| p.change_mode == ChangeMode::Continuous)
+                .count()
+        );
+        assert!(
+            repeated
+                .iter()
+                .all(|v| v.status == unavailable && continuous(v.prop))
+        );
+        for value in &repeated {
+            let earlier = first.iter().find(|v| v.prop == value.prop).unwrap();
+            assert!(value.timestamp > earlier.timestamp);
+        }
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn a_changed_streamed_value_with_the_same_source_time_is_newer() {
+        let mapping = Mapping::parse(include_str!("../mappings/default.yaml")).unwrap();
+        let property = speed(&mapping);
+        let signals = Signals::new("http://127.0.0.1:55555", &mapping.properties).unwrap();
+        let first = signals
+            .to_value(
+                property,
+                &point(100, TypedValue::Float(36.0)),
+                Origin::Stream,
+            )
+            .unwrap();
+        let same = signals
+            .to_value(
+                property,
+                &point(100, TypedValue::Float(36.0)),
+                Origin::Stream,
+            )
+            .unwrap();
+        assert_eq!(same.timestamp, first.timestamp);
+        let changed = signals
+            .to_value(
+                property,
+                &point(100, TypedValue::Float(72.0)),
+                Origin::Stream,
+            )
+            .unwrap();
+        assert!(changed.timestamp > first.timestamp);
+        // A slow read of the earlier value must not look newer than the streamed one.
+        let read = signals
+            .to_value(property, &point(100, TypedValue::Float(36.0)), Origin::Read)
+            .unwrap();
+        assert_eq!(read.timestamp, changed.timestamp);
+    }
 
     fn speed(mapping: &Mapping) -> &Property {
         mapping
@@ -431,33 +582,61 @@ mod timeout_tests {
         let property = speed(&mapping);
         let signals = Signals::new("http://127.0.0.1:55555", &mapping.properties).unwrap();
         let first = signals
-            .to_value(property, &point(100, TypedValue::Float(36.0)))
+            .to_value(
+                property,
+                &point(100, TypedValue::Float(36.0)),
+                Origin::Stream,
+            )
             .unwrap();
         let duplicate = signals
-            .to_value(property, &point(100, TypedValue::Float(36.0)))
+            .to_value(
+                property,
+                &point(100, TypedValue::Float(36.0)),
+                Origin::Stream,
+            )
             .unwrap();
         assert_eq!(first.timestamp, duplicate.timestamp);
         assert_eq!(
-            signals.to_value(property, &point(99, TypedValue::Float(72.0))),
+            signals.to_value(
+                property,
+                &point(99, TypedValue::Float(72.0)),
+                Origin::Stream
+            ),
             Err(Rejected::Outdated)
         );
         // An invalid value with a newer timestamp cannot suppress a valid update.
         assert_eq!(
-            signals.to_value(property, &point(200, TypedValue::String("invalid".into()))),
+            signals.to_value(
+                property,
+                &point(200, TypedValue::String("invalid".into())),
+                Origin::Stream
+            ),
             Err(Rejected::Invalid)
         );
         let newer = signals
-            .to_value(property, &point(101, TypedValue::Float(72.0)))
+            .to_value(
+                property,
+                &point(101, TypedValue::Float(72.0)),
+                Origin::Stream,
+            )
             .unwrap();
         assert!(newer.timestamp > first.timestamp);
         let unavailable = signals.unavailable_timestamp(property);
         assert!(unavailable > newer.timestamp);
         let recovered = signals
-            .to_value(property, &point(101, TypedValue::Float(72.0)))
+            .to_value(
+                property,
+                &point(101, TypedValue::Float(72.0)),
+                Origin::Stream,
+            )
             .unwrap();
         assert!(recovered.timestamp > unavailable);
         assert_eq!(
-            signals.to_value(property, &point(100, TypedValue::Float(36.0))),
+            signals.to_value(
+                property,
+                &point(100, TypedValue::Float(36.0)),
+                Origin::Stream
+            ),
             Err(Rejected::Outdated)
         );
     }
@@ -469,14 +648,22 @@ mod timeout_tests {
         let before = Signals::new("http://127.0.0.1:55555", &mapping.properties).unwrap();
         // A quiet signal keeps its old Databroker source timestamp across a disconnect.
         before
-            .to_value(property, &point(100, TypedValue::Float(36.0)))
+            .to_value(
+                property,
+                &point(100, TypedValue::Float(36.0)),
+                Origin::Stream,
+            )
             .unwrap();
         let unavailable = before.unavailable_timestamp(property);
         // A restarted vxvhal has no ordering state, but the proxy remembers `unavailable` and
         // drops anything older.
         let after = Signals::new("http://127.0.0.1:55555", &mapping.properties).unwrap();
         let replayed = after
-            .to_value(property, &point(100, TypedValue::Float(36.0)))
+            .to_value(
+                property,
+                &point(100, TypedValue::Float(36.0)),
+                Origin::Stream,
+            )
             .unwrap();
         assert!(replayed.timestamp >= unavailable);
     }
@@ -488,7 +675,11 @@ mod timeout_tests {
         let signals = Signals::new("http://127.0.0.1:55555", &mapping.properties).unwrap();
         // The stream has already sent a newer value when a slower read returns.
         signals
-            .to_value(property, &point(101, TypedValue::Float(72.0)))
+            .to_value(
+                property,
+                &point(101, TypedValue::Float(72.0)),
+                Origin::Stream,
+            )
             .unwrap();
         assert!(matches!(
             signals.current(property, Some(&point(100, TypedValue::Float(36.0)))),

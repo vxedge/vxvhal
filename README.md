@@ -59,8 +59,14 @@ publishes.
   it catches up. A quiet signal can still be stale, and direct clients must not interpret these
   server timestamps as Android elapsed time or as the Databroker source time. Production use
   needs a guest-aware freshness strategy.
-- Broker request deadlines and HTTP/2 keepalive bound some failures. A detected subscription
-  loss sends unavailable updates; an otherwise healthy but silent signal has no freshness timeout.
+- Broker request deadlines and HTTP/2 keepalive bound some failures. While the Databroker
+  subscription is down, including when vxvhal starts without a reachable broker, every mapped
+  property is reported unavailable once; continuous properties are reported again on each
+  retry, every second, because CarService drops a continuous event that arrives within about
+  0.95 of the subscribed period after the previous one. An otherwise healthy but silent signal
+  has no freshness timeout.
+- On the stream, a changed value that carries the same Databroker source time as the previous
+  one is sent with a newer timestamp; a `GetValues` read never moves the timestamp that way.
 - A slow property-stream reader can fall behind the bounded broadcast buffer. Missed updates
   are skipped and logged; the stream does not replay them.
 - The 16-signal concurrency limit applies to each `SetValues` batch, not globally. Separate
