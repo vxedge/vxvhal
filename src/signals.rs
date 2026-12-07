@@ -34,7 +34,9 @@ pub struct Signals {
     by_path: Arc<HashMap<String, Vec<Property>>>,
     updates: broadcast::Sender<vhal::VehiclePropValues>,
     /// The last timestamp sent per (prop, area). Android's proxy drops a value whose timestamp
-    /// is older than the last one it saw, so timestamps must only move forward.
+    /// is older than the last one it saw, and keeps that state when vxvhal restarts. Sent
+    /// timestamps therefore come from this host's clock and only move forward; Databroker
+    /// timestamps are used only to reject older values.
     last_ts: Arc<Mutex<HashMap<(i32, i32), TimestampState>>>,
 }
 
@@ -43,6 +45,15 @@ struct TimestampState {
     source: Option<i64>,
     emitted: i64,
     unavailable: bool,
+}
+
+/// Why a Databroker datapoint is not forwarded.
+#[derive(Debug, PartialEq, Eq)]
+enum Rejected {
+    /// No value, a value that does not convert, or an unusable timestamp.
+    Invalid,
+    /// Older than a value already sent for the same property and area.
+    Outdated,
 }
 
 /// Why the databroker could not answer.
@@ -56,6 +67,8 @@ pub enum SignalError {
     Tls(#[from] tonic::transport::Error),
     #[error("databroker call failed: {0}")]
     Call(#[from] tonic::Status),
+    #[error("Databroker value is older than one already sent; read it again")]
+    Outdated,
 }
 
 impl Signals {
@@ -137,6 +150,7 @@ impl Signals {
 
     /// The current value of `property`, read from the databroker now. `Ok(None)` when the
     /// signal is absent, has no value yet, or has a value that does not convert.
+    /// [`SignalError::Outdated`] when a newer value was already sent, so the caller can retry.
     pub async fn get(
         &self,
         property: &Property,
@@ -152,10 +166,19 @@ impl Signals {
                 Err(status) if status.code() == tonic::Code::NotFound => return Ok(None),
                 Err(status) => return Err(status.into()),
             };
-        Ok(response
-            .data_points
-            .first()
-            .and_then(|dp| self.to_value(property, dp)))
+        self.current(property, response.data_points.first())
+    }
+
+    fn current(
+        &self,
+        property: &Property,
+        dp: Option<&kuksa::Datapoint>,
+    ) -> Result<Option<vhal::VehiclePropValue>, SignalError> {
+        match dp.map(|dp| self.to_value(property, dp)) {
+            Some(Ok(value)) => Ok(Some(value)),
+            None | Some(Err(Rejected::Invalid)) => Ok(None),
+            Some(Err(Rejected::Outdated)) => Err(SignalError::Outdated),
+        }
     }
 
     /// Forward a request to the actuator provider. Only broker updates feed the AAOS stream.
@@ -283,7 +306,7 @@ impl Signals {
         let mut values = Vec::new();
         for (path, dp) in &update.entries {
             for property in self.by_path.get(path).into_iter().flatten() {
-                if let Some(v) = self.to_value(property, dp) {
+                if let Ok(v) = self.to_value(property, dp) {
                     values.push(v);
                 }
             }
@@ -314,45 +337,53 @@ impl Signals {
         &self,
         property: &Property,
         dp: &kuksa::Datapoint,
-    ) -> Option<vhal::VehiclePropValue> {
-        let typed = dp.value.as_ref()?.typed_value.as_ref()?;
+    ) -> Result<vhal::VehiclePropValue, Rejected> {
+        let typed = dp
+            .value
+            .as_ref()
+            .and_then(|value| value.typed_value.as_ref())
+            .ok_or(Rejected::Invalid)?;
         // Invalid values must not advance the ordering state.
-        let mut value = property.convert(typed, 0)?;
+        let mut value = property.convert(typed, 0).ok_or(Rejected::Invalid)?;
         value.timestamp = self.value_timestamp(property, dp.timestamp.as_ref())?;
-        Some(value)
+        Ok(value)
     }
 
     fn value_timestamp(
         &self,
         property: &Property,
         ts: Option<&prost_types::Timestamp>,
-    ) -> Option<i64> {
+    ) -> Result<i64, Rejected> {
         let source = match ts {
             Some(t) if (0..1_000_000_000).contains(&t.nanos) => Some(
                 t.seconds
-                    .checked_mul(1_000_000_000)?
-                    .checked_add(i64::from(t.nanos))?,
+                    .checked_mul(1_000_000_000)
+                    .and_then(|ns| ns.checked_add(i64::from(t.nanos)))
+                    .ok_or(Rejected::Invalid)?,
             ),
-            Some(_) => return None,
+            Some(_) => return Err(Rejected::Invalid),
             None => None,
         };
         let mut last = self.last_ts.lock().expect("timestamp map lock");
         let state = last.entry((property.prop, property.area)).or_default();
         if let (Some(source), Some(previous)) = (source, state.source) {
             if source < previous {
-                return None;
+                return Err(Rejected::Outdated);
             }
             if source == previous && !state.unavailable {
-                return Some(state.emitted);
+                return Ok(state.emitted);
             }
         }
-        let next = state.emitted.checked_add(1)?;
-        state.emitted = source.unwrap_or_else(now_ns).max(next);
+        let next = state.emitted.checked_add(1).ok_or(Rejected::Invalid)?;
+        // The proxy keeps the highest timestamp across vxvhal restarts, so use this host's clock
+        // rather than the Databroker source timestamp, which can be older than a value sent
+        // before the restart.
+        state.emitted = now_ns().max(next);
         if source.is_some() {
             state.source = source;
         }
         state.unavailable = false;
-        Some(state.emitted)
+        Ok(state.emitted)
     }
 
     fn unavailable_timestamp(&self, property: &Property) -> i64 {
@@ -373,25 +404,32 @@ fn now_ns() -> i64 {
 
 #[cfg(test)]
 mod timeout_tests {
-    use super::Signals;
-    use crate::mapping::Mapping;
+    use super::{Rejected, SignalError, Signals};
+    use crate::mapping::{Mapping, Property};
     use crate::pb::kuksa::{Datapoint, Value, value::TypedValue};
 
-    #[tokio::test]
-    async fn timestamps_reject_old_values_and_recover_after_disconnect() {
-        let mapping = Mapping::parse(include_str!("../mappings/default.yaml")).unwrap();
-        let property = mapping
+    fn speed(mapping: &Mapping) -> &Property {
+        mapping
             .properties
             .iter()
             .find(|p| p.vss == "Vehicle.Speed")
-            .unwrap();
-        let signals = Signals::new("http://127.0.0.1:55555", &mapping.properties).unwrap();
-        let point = |seconds, value| Datapoint {
+            .unwrap()
+    }
+
+    fn point(seconds: i64, value: TypedValue) -> Datapoint {
+        Datapoint {
             timestamp: Some(prost_types::Timestamp { seconds, nanos: 0 }),
             value: Some(Value {
                 typed_value: Some(value),
             }),
-        };
+        }
+    }
+
+    #[tokio::test]
+    async fn timestamps_reject_old_values_and_recover_after_disconnect() {
+        let mapping = Mapping::parse(include_str!("../mappings/default.yaml")).unwrap();
+        let property = speed(&mapping);
+        let signals = Signals::new("http://127.0.0.1:55555", &mapping.properties).unwrap();
         let first = signals
             .to_value(property, &point(100, TypedValue::Float(36.0)))
             .unwrap();
@@ -399,16 +437,14 @@ mod timeout_tests {
             .to_value(property, &point(100, TypedValue::Float(36.0)))
             .unwrap();
         assert_eq!(first.timestamp, duplicate.timestamp);
-        assert!(
-            signals
-                .to_value(property, &point(99, TypedValue::Float(72.0)))
-                .is_none()
+        assert_eq!(
+            signals.to_value(property, &point(99, TypedValue::Float(72.0))),
+            Err(Rejected::Outdated)
         );
         // An invalid value with a newer timestamp cannot suppress a valid update.
-        assert!(
-            signals
-                .to_value(property, &point(200, TypedValue::String("invalid".into())))
-                .is_none()
+        assert_eq!(
+            signals.to_value(property, &point(200, TypedValue::String("invalid".into()))),
+            Err(Rejected::Invalid)
         );
         let newer = signals
             .to_value(property, &point(101, TypedValue::Float(72.0)))
@@ -420,11 +456,49 @@ mod timeout_tests {
             .to_value(property, &point(101, TypedValue::Float(72.0)))
             .unwrap();
         assert!(recovered.timestamp > unavailable);
-        assert!(
-            signals
-                .to_value(property, &point(100, TypedValue::Float(36.0)))
-                .is_none()
+        assert_eq!(
+            signals.to_value(property, &point(100, TypedValue::Float(36.0))),
+            Err(Rejected::Outdated)
         );
+    }
+
+    #[tokio::test]
+    async fn restarted_bridge_does_not_send_timestamps_the_proxy_has_passed() {
+        let mapping = Mapping::parse(include_str!("../mappings/default.yaml")).unwrap();
+        let property = speed(&mapping);
+        let before = Signals::new("http://127.0.0.1:55555", &mapping.properties).unwrap();
+        // A quiet signal keeps its old Databroker source timestamp across a disconnect.
+        before
+            .to_value(property, &point(100, TypedValue::Float(36.0)))
+            .unwrap();
+        let unavailable = before.unavailable_timestamp(property);
+        // A restarted vxvhal has no ordering state, but the proxy remembers `unavailable` and
+        // drops anything older.
+        let after = Signals::new("http://127.0.0.1:55555", &mapping.properties).unwrap();
+        let replayed = after
+            .to_value(property, &point(100, TypedValue::Float(36.0)))
+            .unwrap();
+        assert!(replayed.timestamp >= unavailable);
+    }
+
+    #[tokio::test]
+    async fn an_outdated_read_asks_the_caller_to_retry() {
+        let mapping = Mapping::parse(include_str!("../mappings/default.yaml")).unwrap();
+        let property = speed(&mapping);
+        let signals = Signals::new("http://127.0.0.1:55555", &mapping.properties).unwrap();
+        // The stream has already sent a newer value when a slower read returns.
+        signals
+            .to_value(property, &point(101, TypedValue::Float(72.0)))
+            .unwrap();
+        assert!(matches!(
+            signals.current(property, Some(&point(100, TypedValue::Float(36.0)))),
+            Err(SignalError::Outdated)
+        ));
+        assert!(matches!(signals.current(property, None), Ok(None)));
+        assert!(matches!(
+            signals.current(property, Some(&point(102, TypedValue::String("x".into())))),
+            Ok(None)
+        ));
     }
 
     #[tokio::test]

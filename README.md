@@ -22,7 +22,7 @@ sends them.
 | Call | Behavior |
 |---|---|
 | `GetAllPropertyConfig` | Every mapped property, with access from its mapping |
-| `GetValues` | Reads the databroker now and converts; `NOT_AVAILABLE` until the signal has a value |
+| `GetValues` | Reads the databroker now and converts; `NOT_AVAILABLE` until the signal has a value, `TRY_AGAIN` if a newer value was already streamed |
 | `StartPropertyValuesStream` | Converts databroker updates, with timestamps that only move forward; a slow reader may miss updates |
 | `Subscribe`, `Unsubscribe`, `UpdateSampleRate` | Accepted and recorded; updates are pushed as they arrive, the rate is not enforced |
 | `CheckHealth` | `OK` when the databroker answers |
@@ -51,11 +51,14 @@ publishes.
   Expose it only on an isolated network. Any client that can reach it can request writes using
   the bridge’s Databroker permissions, including those granted by an actuation-capable token.
 - The pinned AOSP gRPC proxy translates server timestamps to guest elapsed time and uses
-  them to reject out-of-order updates. The bridge rejects older Databroker timestamps per
-  property and area; timestamps may be advanced to signal disconnect and recovery. A broker
-  whose clock moves backwards can therefore have updates rejected until it catches up. A quiet
-  signal can still be stale, and direct clients must not interpret these server timestamps as
-  Android elapsed time. Production use needs a guest-aware freshness strategy.
+  them to reject out-of-order updates; it keeps that state when vxvhal restarts. The bridge
+  rejects older Databroker timestamps per property and area, and sends timestamps from its own
+  host clock that only move forward, so values after a restart are not dropped as outdated.
+  A broker whose clock moves backwards can have updates rejected until it catches up, and a
+  host clock set backwards across a vxvhal restart can have values dropped by the proxy until
+  it catches up. A quiet signal can still be stale, and direct clients must not interpret these
+  server timestamps as Android elapsed time or as the Databroker source time. Production use
+  needs a guest-aware freshness strategy.
 - Broker request deadlines and HTTP/2 keepalive bound some failures. A detected subscription
   loss sends unavailable updates; an otherwise healthy but silent signal has no freshness timeout.
 - A slow property-stream reader can fall behind the bounded broadcast buffer. Missed updates

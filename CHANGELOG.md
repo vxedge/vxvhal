@@ -16,6 +16,11 @@ All notable changes to this repo are documented here. Format follows
 
 ### Fixed
 
+- Send stream and read timestamps from the bridge host's clock instead of the Databroker source
+  time. After a restart that followed a broker disconnect, the AOSP proxy dropped values for
+  quiet signals as outdated until they changed.
+- `GetValues` returns `TRY_AGAIN` instead of `NOT_AVAILABLE` when it reads a value older than
+  one already streamed, so the caller reads again.
 - The local Databroker helper refuses to reuse an existing container and only removes a
   container bearing its test label. Start-failure cleanup is limited to the container it created.
 
