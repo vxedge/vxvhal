@@ -19,6 +19,11 @@ All notable changes to this repo are documented here. Format follows
 - Send stream and read timestamps from the bridge host's clock instead of the Databroker source
   time. After a restart that followed a broker disconnect, the AOSP proxy dropped values for
   quiet signals as outdated until they changed.
+- Report a broker outage again every second for continuous properties, and also when vxvhal
+  starts without a reachable broker. CarService dropped a single unavailable update that arrived
+  within one subscription period of the last value, so the stale value stayed available.
+- Send a changed streamed value with a newer timestamp when its Databroker source time is
+  unchanged; continuous-property clients dropped it as a duplicate.
 - `GetValues` returns `TRY_AGAIN` instead of `NOT_AVAILABLE` when it reads a value older than
   one already streamed, so the caller reads again.
 - The local Databroker helper refuses to reuse an existing container and only removes a
