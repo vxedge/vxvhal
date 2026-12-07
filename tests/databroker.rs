@@ -78,38 +78,40 @@ async fn broker_disconnect_marks_stream_unavailable_and_recovers() {
     async fn wait_for_status(
         updates: &mut tokio::sync::broadcast::Receiver<vhal::VehiclePropValues>,
         status: vhal::VehiclePropertyStatus,
-    ) {
+    ) -> i64 {
         tokio::time::timeout(Duration::from_secs(15), async {
             loop {
                 let batch = updates.recv().await.unwrap();
-                if batch
+                if let Some(value) = batch
                     .values
                     .iter()
-                    .any(|value| value.prop == SPEED && value.status == status as i32)
+                    .find(|value| value.prop == SPEED && value.status == status as i32)
                 {
-                    break;
+                    break value.timestamp;
                 }
             }
         })
         .await
-        .expect("expected property status did not arrive");
+        .expect("expected property status did not arrive")
     }
 
     // Wait for the subscription before dropping its connection.
     publish(&mut broker, "Vehicle.Speed", 72.0).await;
-    wait_for_status(&mut updates, vhal::VehiclePropertyStatus::Available).await;
+    let before = wait_for_status(&mut updates, vhal::VehiclePropertyStatus::Available).await;
     proxy.abort();
     let _ = proxy.await;
-    wait_for_status(
+    let unavailable = wait_for_status(
         &mut updates,
         vhal::VehiclePropertyStatus::NotAvailableGeneral,
     )
     .await;
+    assert!(unavailable > before);
 
     let listener = tokio::net::TcpListener::bind(local).await.unwrap();
     let proxy = broker_proxy(listener, upstream.to_owned());
     publish(&mut broker, "Vehicle.Speed", 36.0).await;
-    wait_for_status(&mut updates, vhal::VehiclePropertyStatus::Available).await;
+    let recovered = wait_for_status(&mut updates, vhal::VehiclePropertyStatus::Available).await;
+    assert!(recovered > unavailable);
     proxy.abort();
     task.abort();
 }
