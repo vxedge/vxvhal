@@ -143,6 +143,25 @@ jobs:
             sleep 0.5
           done
           exit 1
+      - name: Reach the image on an address set at run time
+        run: |
+          # The image serves loopback by default; a deployment sets the address AAOS dials.
+          container=$(podman run --detach --env KUKSA_ANDROID_VHAL_LISTEN=0.0.0.0:9300 \
+            --publish 127.0.0.1::9300 vxvhal-ci)
+          trap 'podman logs "$container"; podman rm --force "$container" >/dev/null' EXIT
+          port=$(podman port "$container" 9300/tcp | head -n1 | cut -d: -f2)
+          # A published port accepts connections even when nothing serves behind it, so send the
+          # HTTP/2 preface and require the server's SETTINGS frame (frame type 0x04) in reply.
+          for attempt in {1..20}; do
+            frame=$(timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$port
+              printf 'PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n' >&3
+              head -c 9 <&3 | od -An -tx1" 2>/dev/null || true)
+            if [ "$(echo $frame | awk '{print $4}')" = 04 ]; then
+              exit 0
+            fi
+            sleep 0.5
+          done
+          exit 1
 
   deny:
     runs-on: ubuntu-latest

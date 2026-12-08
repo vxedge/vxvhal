@@ -50,7 +50,8 @@ publishes. Each request gets its own result:
 | `OK` | Databroker accepted the request; the actuator may not have applied it yet |
 | `TRY_AGAIN` | Not sent, because the call's 10 s budget was spent; safe to retry |
 | `INTERNAL_ERROR` | Outcome unknown, for example a broker timeout: the write may have been applied |
-| `INVALID_ARG`, `ACCESS_DENIED`, `NOT_AVAILABLE` | Rejected by vxvhal or Databroker |
+| `INVALID_ARG`, `ACCESS_DENIED` | Rejected by vxvhal or Databroker |
+| `NOT_AVAILABLE` | No provider serves the actuator, or the broker could not be reached; after a transport failure the write may have reached the broker |
 
 A call starts no new write after 10 s, so it ends well before AAOS's 30 s request timeout, after
 which CarService would retry a write that may still be in flight. Confirm the outcome from the
@@ -58,8 +59,8 @@ property stream.
 
 ## Limits
 
-- The VehicleServer listener has no TLS or authentication and defaults to `127.0.0.1:9300`.
-  Expose it only on an isolated network. Any client that can reach it can request writes using
+- The VehicleServer listener has no TLS or authentication and defaults to `127.0.0.1:9300`,
+  in the container image too. Expose it only on an isolated network. Any client that can reach it can request writes using
   the bridge’s Databroker permissions, including those granted by an actuation-capable token.
 - The pinned AOSP gRPC proxy translates server timestamps to guest elapsed time and uses
   them to reject out-of-order updates; it keeps that state when vxvhal restarts. The bridge

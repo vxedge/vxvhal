@@ -241,7 +241,15 @@ impl Signals {
             }],
         };
         let response =
-            match bounded_rpc(self.client.clone().get_values(self.request(request).await?)).await {
+            // The deadline covers reading the token file as well as the call.
+            match bounded_rpc(async {
+                self.client
+                    .clone()
+                    .get_values(self.request(request).await?)
+                    .await
+            })
+            .await
+            {
                 Ok(response) => response.into_inner(),
                 Err(status) if status.code() == tonic::Code::NotFound => return Ok(None),
                 Err(status) => return Err(status.into()),
@@ -267,28 +275,35 @@ impl Signals {
         property: &Property,
         value: kuksa::value::TypedValue,
     ) -> Result<(), tonic::Status> {
-        let request = self
-            .request(kuksa::ActuateRequest {
-                signal_id: Some(kuksa::SignalId {
-                    signal: Some(kuksa::signal_id::Signal::Path(property.vss.clone())),
-                }),
-                value: Some(kuksa::Value {
-                    typed_value: Some(value),
-                }),
-            })
-            .await?;
-        bounded_rpc(self.client.clone().actuate(request)).await?;
+        let request = kuksa::ActuateRequest {
+            signal_id: Some(kuksa::SignalId {
+                signal: Some(kuksa::signal_id::Signal::Path(property.vss.clone())),
+            }),
+            value: Some(kuksa::Value {
+                typed_value: Some(value),
+            }),
+        };
+        // The deadline covers reading the token file, so a write ends within it once started.
+        bounded_rpc(async {
+            self.client
+                .clone()
+                .actuate(self.request(request).await?)
+                .await
+        })
+        .await?;
         Ok(())
     }
 
     /// Whether the databroker answers.
     pub async fn healthy(&self) -> bool {
-        let Ok(request) = self.request(kuksa::GetServerInfoRequest {}).await else {
-            return false;
-        };
-        bounded_rpc(self.client.clone().get_server_info(request))
-            .await
-            .is_ok()
+        bounded_rpc(async {
+            self.client
+                .clone()
+                .get_server_info(self.request(kuksa::GetServerInfoRequest {}).await?)
+                .await
+        })
+        .await
+        .is_ok()
     }
 
     /// Follows the databroker until the process ends, resubscribing after any failure.
@@ -358,15 +373,17 @@ impl Signals {
         let mut client = self.client.clone();
         let mut paths = Vec::new();
         for path in self.by_path.keys() {
-            let response = bounded_rpc(
-                client.list_metadata(
-                    self.request(kuksa::ListMetadataRequest {
-                        root: path.clone(),
-                        filter: String::new(),
-                    })
-                    .await?,
-                ),
-            )
+            let response = bounded_rpc(async {
+                client
+                    .list_metadata(
+                        self.request(kuksa::ListMetadataRequest {
+                            root: path.clone(),
+                            filter: String::new(),
+                        })
+                        .await?,
+                    )
+                    .await
+            })
             .await;
             let exists = match response {
                 Ok(response) => response
@@ -770,6 +787,52 @@ mod timeout_tests {
             signals.current(property, Some(&point(102, TypedValue::String("x".into())))),
             Ok(None)
         ));
+    }
+
+    #[tokio::test]
+    async fn a_stalled_token_file_read_is_bounded_by_the_call_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let token = dir.path().join("token");
+        // Reading a FIFO with no writer blocks until one opens it.
+        let made = std::process::Command::new("mkfifo")
+            .arg(&token)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let mapping = Mapping::parse(include_str!("../mappings/default.yaml")).unwrap();
+        let signals = Signals::with_credentials(
+            "https://127.0.0.1:1",
+            &mapping.properties,
+            None,
+            Some(token.clone()),
+        )
+        .unwrap();
+        let property = speed(&mapping);
+        let started = std::time::Instant::now();
+        let error = tokio::time::timeout(
+            std::time::Duration::from_secs(4),
+            signals.actuate(property, TypedValue::Float(1.0)),
+        )
+        .await
+        .expect("the write should have a deadline")
+        .unwrap_err();
+        assert_eq!(error.code(), tonic::Code::DeadlineExceeded);
+        assert!(started.elapsed() < std::time::Duration::from_secs(3));
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_secs(4), signals.get(property))
+                .await
+                .expect("the read should have a deadline")
+                .is_err()
+        );
+        // Release the blocked readers so the runtime can shut down.
+        for _ in 0..2 {
+            drop(
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&token)
+                    .unwrap(),
+            );
+        }
     }
 
     #[tokio::test]
