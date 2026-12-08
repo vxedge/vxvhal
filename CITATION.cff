@@ -9,8 +9,8 @@ authors:
     affiliation: "Independent Researcher"
 repository-code: "https://github.com/vxedge/vxvhal"
 url: "https://vxedge.dev"
-version: "0.2.0"
-date-released: "2026-12-06"
+version: "0.3.0"
+date-released: "2026-12-08"
 license: Apache-2.0
 keywords:
   - android-automotive
