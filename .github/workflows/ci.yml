@@ -93,6 +93,9 @@ jobs:
       - name: Install test tools
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler openssl python3
       - uses: Swatinem/rust-cache@v2
+      - name: Build the TLS and JWT integration test
+        # The test script allows 60 s for the test itself, not for a cold build.
+        run: cargo test --locked --test databroker_auth --no-run
       - name: Run TLS and JWT integration test
         run: |
           image=ghcr.io/eclipse-kuksa/kuksa-databroker@sha256:27a134f15e3caf79156c72434123babb26e9b80bd5423434c85061d074f74658
