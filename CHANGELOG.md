@@ -10,15 +10,15 @@ All notable changes to this repo are documented here. Format follows
 
 - **Breaking:** use `KUKSA_ANDROID_VHAL_*` environment variables throughout
   the server, tests and scripts. Existing
-  deployments must update their configuration when upgrading.
+  deployments must update their configuration when upgrading. The container image no longer
+  sets a listen address, so it serves `127.0.0.1:9300` inside its network namespace like the
+  binary; set `KUKSA_ANDROID_VHAL_LISTEN` to the address AAOS dials, such as
+  `192.168.98.1:9300` for Cuttlefish.
 - Mark Databroker and TLS/JWT integration tests as ignored unless explicitly selected, so a
   normal test run cannot report a skipped live test as passed.
 
 ### Fixed
 
-- The container image listens on `0.0.0.0:9300` again. Renaming the configuration variables
-  dropped its listen setting, so the image served only the container's loopback and an AAOS
-  guest could not reach it.
 - The 2 s Databroker deadline also covers reading the token file, so a stalled read cannot hold
   a write past the `SetValues` budget, a read, a health check or a metadata check.
 - `SetValues` gives every request its own result. A failed write task returns

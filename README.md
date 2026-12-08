@@ -59,8 +59,8 @@ property stream.
 
 ## Limits
 
-- The VehicleServer listener has no TLS or authentication and defaults to `127.0.0.1:9300`;
-  the container image sets `0.0.0.0:9300`. Expose it only on an isolated network. Any client that can reach it can request writes using
+- The VehicleServer listener has no TLS or authentication and defaults to `127.0.0.1:9300`,
+  in the container image too. Expose it only on an isolated network. Any client that can reach it can request writes using
   the bridge’s Databroker permissions, including those granted by an actuation-capable token.
 - The pinned AOSP gRPC proxy translates server timestamps to guest elapsed time and uses
   them to reject out-of-order updates; it keeps that state when vxvhal restarts. The bridge
