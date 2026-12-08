@@ -16,6 +16,11 @@ All notable changes to this repo are documented here. Format follows
 
 ### Fixed
 
+- The container image listens on `0.0.0.0:9300` again. Renaming the configuration variables
+  dropped its listen setting, so the image served only the container's loopback and an AAOS
+  guest could not reach it.
+- The 2 s Databroker deadline also covers reading the token file, so a stalled read cannot hold
+  a write past the `SetValues` budget, a read, a health check or a metadata check.
 - `SetValues` gives every request its own result. A failed write task returns
   `INTERNAL_ERROR` for that request only, instead of failing the whole call and aborting the
   other writes. Writes not started within a 10 s budget return `TRY_AGAIN` without being sent,

@@ -11,6 +11,9 @@ LABEL org.opencontainers.image.source=$SOURCE \
       org.opencontainers.image.licenses=Apache-2.0
 COPY target/${TARGET}/release/vxvhal /vxvhal
 COPY mappings/default.yaml /etc/vxvhal/mapping.yaml
-ENV KUKSA_ANDROID_VHAL_MAPPING=/etc/vxvhal/mapping.yaml
+# Listen on every interface of the container's own network namespace, as before the
+# configuration names changed: the runtime decides what can reach it.
+ENV KUKSA_ANDROID_VHAL_LISTEN=0.0.0.0:9300 \
+    KUKSA_ANDROID_VHAL_MAPPING=/etc/vxvhal/mapping.yaml
 USER 65532:65532
 ENTRYPOINT ["/vxvhal"]
