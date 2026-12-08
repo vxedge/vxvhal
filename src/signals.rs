@@ -165,6 +165,18 @@ impl Signals {
     async fn request<T>(&self, message: T) -> Result<Request<T>, tonic::Status> {
         let mut request = Request::new(message);
         if let Some(path) = &self.token_file {
+            // A read from a FIFO or device can block a worker thread that cancelling the call
+            // does not stop, and that holds up shutdown. Only read regular files.
+            let metadata = tokio::fs::metadata(path).await.map_err(|error| {
+                tonic::Status::unauthenticated(format!(
+                    "cannot read Databroker token file: {error}"
+                ))
+            })?;
+            if !metadata.is_file() {
+                return Err(tonic::Status::unauthenticated(
+                    "Databroker token file is not a regular file",
+                ));
+            }
             let token = tokio::fs::read_to_string(path).await.map_err(|error| {
                 tonic::Status::unauthenticated(format!(
                     "cannot read Databroker token file: {error}"
@@ -790,10 +802,10 @@ mod timeout_tests {
     }
 
     #[tokio::test]
-    async fn a_stalled_token_file_read_is_bounded_by_the_call_deadline() {
+    async fn a_token_path_that_is_not_a_regular_file_is_refused_at_once() {
         let dir = tempfile::tempdir().unwrap();
         let token = dir.path().join("token");
-        // Reading a FIFO with no writer blocks until one opens it.
+        // Reading a FIFO with no writer would block until one opens it.
         let made = std::process::Command::new("mkfifo")
             .arg(&token)
             .status()
@@ -814,25 +826,17 @@ mod timeout_tests {
             signals.actuate(property, TypedValue::Float(1.0)),
         )
         .await
-        .expect("the write should have a deadline")
+        .expect("the write should not wait for the FIFO")
         .unwrap_err();
-        assert_eq!(error.code(), tonic::Code::DeadlineExceeded);
-        assert!(started.elapsed() < std::time::Duration::from_secs(3));
+        assert_eq!(error.code(), tonic::Code::Unauthenticated);
+        assert!(error.message().contains("not a regular file"));
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
         assert!(
             tokio::time::timeout(std::time::Duration::from_secs(4), signals.get(property))
                 .await
-                .expect("the read should have a deadline")
+                .expect("the read should not wait for the FIFO")
                 .is_err()
         );
-        // Release the blocked readers so the runtime can shut down.
-        for _ in 0..2 {
-            drop(
-                std::fs::OpenOptions::new()
-                    .write(true)
-                    .open(&token)
-                    .unwrap(),
-            );
-        }
     }
 
     #[tokio::test]

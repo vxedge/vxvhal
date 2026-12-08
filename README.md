@@ -206,6 +206,8 @@ reach it, and restrict access to that network. Its Databroker URL defaults to
 network namespace with the broker or set `KUKSA_ANDROID_VHAL_DATABROKER` to a reachable URL.
 The container runs as UID and GID 65532. Any mounted mapping, CA certificate, or token file
 must be readable by that identity; protect token files from other users as appropriate.
+The token file must be a regular file (a symlink to one is fine): vxvhal refuses a FIFO or
+device, whose read could block without end.
 
 ### Connect to a TLS-enabled Databroker
 
