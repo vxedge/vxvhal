@@ -61,10 +61,20 @@ enum Command {
     Man,
 }
 
-#[tokio::main]
-async fn main() -> std::process::ExitCode {
+fn main() -> std::process::ExitCode {
     let args = Args::parse();
-    if let Err(error) = run(args).await {
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("vxvhal: cannot start the async runtime: {error}");
+            return std::process::ExitCode::from(3);
+        }
+    };
+    let result = runtime.block_on(run(args));
+    // A blocking file read cannot be cancelled, and dropping the runtime would wait for it
+    // indefinitely. Give such work as long as open calls get, then exit.
+    runtime.shutdown_timeout(DRAIN);
+    if let Err(error) = result {
         eprintln!("vxvhal: {error}");
         return std::process::ExitCode::from(3);
     }

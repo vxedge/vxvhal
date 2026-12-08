@@ -136,3 +136,54 @@ fn json_readiness_reports_the_bound_address() {
     assert!(address.ip().is_loopback());
     assert_ne!(address.port(), 0);
 }
+
+#[test]
+fn sigterm_stops_the_server_with_a_fifo_token_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let token = dir.path().join("token");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&token)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut child = cli()
+        .args(["--json", "--listen", "127.0.0.1:0"])
+        .args(["--databroker", "https://127.0.0.1:1"])
+        .arg("--databroker-token-file")
+        .arg(&token)
+        .args([
+            "--mapping",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/mappings/default.yaml"),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert!(line.contains("listening"));
+    // Let the subscription loop try the broker, which reads the token file.
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    let killed = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if std::time::Instant::now() > deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("vxvhal did not stop after SIGTERM");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    assert_eq!(status.code(), Some(0));
+}

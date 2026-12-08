@@ -19,6 +19,9 @@ All notable changes to this repo are documented here. Format follows
 
 ### Fixed
 
+- A Databroker token path that is not a regular file, such as a FIFO, is refused at once
+  instead of read. A blocked read could not be cancelled and kept vxvhal from exiting on
+  SIGTERM. Shutdown now waits at most 2 s for any blocking work that remains.
 - The 2 s Databroker deadline also covers reading the token file, so a stalled read cannot hold
   a write past the `SetValues` budget, a read, a health check or a metadata check.
 - `SetValues` gives every request its own result. A failed write task returns
