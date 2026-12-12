@@ -6,6 +6,15 @@ All notable changes to this repo are documented here. Format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `GetAllPropertyConfig` sends one configuration per property with all its mapped areas.
+  A property mapped to several areas was sent as several configurations with one area each,
+  and AAOS kept only one of them, so the other areas could not be read or written.
+  Its property-level access is `READ` when any area is read-only, as AOSP requires.
+- A mapping whose rows for one property disagree on `type`, `change_mode`, sample rates or
+  `config_array` is refused at startup. AAOS holds these once per property.
+
 ## [0.3.0] - 2026-12-08
 
 ### Changed
