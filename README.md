@@ -21,7 +21,7 @@ sends them.
 
 | Call | Behavior |
 |---|---|
-| `GetAllPropertyConfig` | Every mapped property, with access from its mapping |
+| `GetAllPropertyConfig` | One configuration per mapped property, listing all its mapped areas with their access and range. Rows for the same property must share `type`, `change_mode`, sample rates and `config_array` |
 | `GetValues` | Reads the databroker now and converts; `NOT_AVAILABLE` until the signal has a value, `TRY_AGAIN` if a newer value was already streamed |
 | `StartPropertyValuesStream` | Converts databroker updates, with timestamps that only move forward; a slow reader may miss updates |
 | `Subscribe`, `Unsubscribe`, `UpdateSampleRate` | Accepted and recorded; updates are pushed as they arrive, the rate is not enforced |
