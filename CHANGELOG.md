@@ -6,6 +6,10 @@ All notable changes to this repo are documented here. Format follows
 
 ## [Unreleased]
 
+### Changed
+
+- CI tests Databroker 0.7.2 only; 0.7.1 is no longer tested.
+
 ## [0.3.1] - 2026-12-12
 
 ### Fixed

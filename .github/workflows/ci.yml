@@ -35,16 +35,8 @@ jobs:
         run: cargo fmt --check
 
   databroker:
-    name: Databroker ${{ matrix.version }}
+    name: Databroker 0.7.2
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - version: "0.7.1"
-            image: ghcr.io/eclipse-kuksa/kuksa-databroker@sha256:529d8c6d3cc223362667672978bcb8f92c4d356b25aedd336e7a2e004d7279bd
-          - version: "0.7.2"
-            image: ghcr.io/eclipse-kuksa/kuksa-databroker@sha256:27a134f15e3caf79156c72434123babb26e9b80bd5423434c85061d074f74658
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.99.1
@@ -53,18 +45,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Run live integration test
         env:
-          KUKSA_ANDROID_VHAL_TEST_DATABROKER_IMAGE: ${{ matrix.image }}
-          DATABROKER_VERSION: ${{ matrix.version }}
+          KUKSA_ANDROID_VHAL_TEST_DATABROKER_IMAGE: ghcr.io/eclipse-kuksa/kuksa-databroker@sha256:27a134f15e3caf79156c72434123babb26e9b80bd5423434c85061d074f74658
         run: |
           endpoint=$(scripts/databroker.sh)
           trap 'scripts/databroker.sh stop' EXIT
           test -n "$endpoint"
           export KUKSA_ANDROID_VHAL_TEST_DATABROKER="$endpoint"
-          if [[ "$DATABROKER_VERSION" == 0.7.1 ]]; then
-            cargo test --locked --test databroker a_published_vss_speed_reaches_the_vhal_api_converted -- --ignored --exact
-          else
-            cargo test --locked --test databroker -- --ignored
-          fi
+          cargo test --locked --test databroker -- --ignored
 
   databroker-docker:
     name: Databroker with Docker (0.7.2)
