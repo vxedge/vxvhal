@@ -107,8 +107,8 @@ property stream.
   was read on request in the
   [vehicle gate](https://github.com/vxedge/vxperiments/tree/main/results/aaos-gate-2026-11-08). The odometer has not
   been read in AAOS. Nothing was timed.
-- The live integration test passed against Databroker 0.7.1 and 0.7.2 with VSS 6.0.
-  The default local container is 0.7.2. CI tests both releases by image digest.
+- The live integration tests run against Databroker 0.7.2 with VSS 6.0, pinned by image digest in CI and the
+  local container. Older releases are not tested.
 - The mapping is hand-written. COVESA's AASIG binding and its `vspec2aaproperties` generator are the source of
   the pairs, but COVESA describes that mapping as needing an update, and it is one-way.
 
